@@ -1,0 +1,525 @@
+﻿// RdpLoginGuard : local defensive RDP policy, .NET Framework 4.8. No network clients.
+// The only firewall edits are the two named inbound block rules for remote TCP/UDP 3389.
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Diagnostics.Eventing.Reader;
+using System.Globalization;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Text;
+using Microsoft.Win32;
+using System.Net.Sockets;
+using System.Threading;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+
+sealed class History {
+    public int Level;
+    public long Until;
+    public long Last;
+    public readonly Queue<long> Times = new Queue<long>();
+}
+sealed class Guard {
+    const string Channel = "Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational";
+    const string Condition = "System[Provider[@Name='Microsoft-Windows-RemoteDesktopServices-RdpCoreTS'] and (EventID=140)]";
+    const string Filter = "*[" + Condition + "]";
+    const string Prefix = "RdpLoginGuard - inbound RDP 3389 - ";
+    const string Tag = "RdpLoginGuard";
+    const long Sec = TimeSpan.TicksPerSecond;
+    const long Window = 60*Sec;
+    const long Forget = 30*TimeSpan.TicksPerDay;
+    static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
+    static readonly string Data = Path.Combine(Root,"Data");
+    static readonly string State = Path.Combine(Data,"bans.tsv");
+    static readonly string LogFile = Path.Combine(Data,"activity.log");
+    static readonly string Status = Path.Combine(Data,"status.txt");
+    static readonly AutoResetEvent Wake = new AutoResetEvent(false);
+    static volatile bool WatcherFailed;
+    readonly Dictionary<string,History> ips = new Dictionary<string,History>();
+    static readonly string View=Path.Combine(Root,"View");
+    static readonly string WriteLock=Path.Combine(Data,"update.lock");
+    static readonly HashSet<string> Local=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    const int MaxActive=512;
+    bool malformed;
+    bool full;
+    bool changed;
+    bool testing;
+    long started;
+    long lastSeen;
+
+    long lastCheck;
+    long watchAfter;
+    EventLogWatcher watcher;
+    long scanned;
+    static string Stamp(long ticks) { return new DateTime(ticks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture); }
+    static long Now() { return DateTime.UtcNow.Ticks; }
+
+    // Parse a single address only. Never send raw text from the event log to the firewall.
+    static string Source(string value) {
+        IPAddress ip;
+        if (String.IsNullOrWhiteSpace(value) || value.Length>64 || value.IndexOfAny(new char[]{'%', '/', '[', ']', ',', ' ', '\t','\r','\n'})>=0 || !IPAddress.TryParse(value,out ip)) return null;
+        if (ip.AddressFamily==AddressFamily.InterNetwork && ip.ToString()!=value) return null;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || Local.Contains(ip.ToString())) return null;
+        byte[] b = ip.GetAddressBytes();
+        if (ip.AddressFamily==AddressFamily.InterNetwork) {
+            if (b[0]==0 || b[0]==127 || b[0]>=224 ||
+                (b[0]==@@A@@ && b[1]==@@B@@ && b[2]==@@C@@) ||
+                (b[0]==169 && b[1]==254)) return null;
+        } else if (ip.AddressFamily==AddressFamily.InterNetworkV6) {
+            if (ip.Equals(IPAddress.IPv6Any) || ip.IsIPv6Multicast || ip.IsIPv6LinkLocal ||
+                ip.IsIPv6SiteLocal || (b[0]&254)==252 || ip.ScopeId!=0) return null;
+        } else return null;
+        return ip.ToString();
+    }
+    void Log(string s) {
+        if (testing) return;
+        try {
+            if (File.Exists(LogFile) && new FileInfo(LogFile).Length>4194304) {
+                string previous=LogFile+".1";
+                if(File.Exists(previous)) File.Delete(previous);
+                File.Move(LogFile,previous);
+            }
+            File.AppendAllText(LogFile,Stamp(Now())+"\t"+s.Replace('\n',' ').Replace('\r',' ') + Environment.NewLine);
+            string[] entry=s.Split('\t');
+            if(entry.Length>=2 && (entry[0]=="BAN"||entry[0]=="EXPIRE"||entry[0]=="RELEASE") && Source(entry[1])==entry[1]){
+                string file=Path.Combine(View,"history.tsv");
+                var lines=File.Exists(file)?File.ReadAllLines(file).Reverse().Take(199).Reverse():Enumerable.Empty<string>();
+                WriteFile(file,String.Join("\n",lines.Concat(new string[]{Stamp(Now())+"\t"+s}).ToArray()));
+            }
+        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+    void Failure(string value,long when) {
+        string addr=Source(value);
+        if (addr==null) return;
+        History h;
+        if(!ips.TryGetValue(addr,out h)) { h=new History(); ips.Add(addr,h); }
+        if (when<=h.Until || when<=h.Last) return;
+        if (h.Level>0 && when>h.Until+Forget) { h.Level=0; h.Until=0; h.Last=0; }
+        while(h.Times.Count>0 && h.Times.Peek()<when-Window) h.Times.Dequeue();
+        h.Times.Enqueue(when);
+        if(h.Times.Count<3) return;
+        if(ips.Count>=MaxActive && ips.Values.Count(x=>x.Until>when)>=MaxActive) { full=true; h.Times.Clear(); return; }
+        h.Level=Math.Min(3,h.Level+1);
+        h.Last=when;
+        h.Until=when+TimeSpan.TicksPerHour*(h.Level==1?1:(h.Level==2?24:168));
+        h.Times.Clear();
+        changed=true;
+        Log("BAN\t"+addr+"\tlevel="+h.Level+"\tuntil="+Stamp(h.Until));
+    }
+    void Expire(long now) {
+        foreach(var p in ips.ToArray()) {
+            History h=p.Value;
+            while(h.Times.Count>0 && h.Times.Peek()<now-Window) h.Times.Dequeue();
+            if (h.Until>0 && h.Until<=now && h.Last>0) {
+                Log("EXPIRE\t"+p.Key);
+                h.Last=0;
+                changed=true;
+            }
+            if(h.Times.Count==0 && ((h.Level==0 && now>h.Until+Window) || now>h.Until+Forget)) {
+                ips.Remove(p.Key);
+                if(h.Until>0) changed=true;
+            }
+        }
+    }
+
+
+    static void RefreshLocal() {
+        // Do not rely on DNS. Protect current addresses even after a local IP change.
+        var found=new HashSet<string>();
+        foreach (var n in NetworkInterface.GetAllNetworkInterfaces()) {
+            if(n.OperationalStatus!=OperationalStatus.Up) continue;
+            foreach (var a in n.GetIPProperties().UnicastAddresses) {
+                IPAddress ip=a.Address;
+                if(ip.IsIPv4MappedToIPv6)ip=ip.MapToIPv4();
+                found.Add(ip.ToString());
+            }
+        }
+        Local.Clear();
+        Local.UnionWith(found);
+    }
+    static FileStream Transaction() {
+        for(int n=0;;n++){
+            try {return new FileStream(WriteLock,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+            catch(IOException){if(n>=40) throw;Thread.Sleep(100);}
+        }
+    }
+    bool AddRow(string line, long now) {
+        string[] a=line.Split('\t');
+        int level;
+        long until,last;
+        if(a.Length!=4 || String.IsNullOrEmpty(a[0]) || Source(a[0])!=a[0] || !Int32.TryParse(a[1],out level) ||
+            !Int64.TryParse(a[2],out until) || !Int64.TryParse(a[3],out last) ||
+            level<0 || level>3 || until<=0 || until>DateTime.MaxValue.Ticks-Forget || last<0 || last>=until || ips.ContainsKey(a[0])) return false;
+        // A disabled, expired or manually released row can never become a live ban again on a clock rollback.
+        if (last==0 && until>now) return false;
+        if (last>0 && (level==0 || last>now+2*Sec || until-last!=TimeSpan.TicksPerHour*(level==1?1:level==2?24:168)))return false;
+        ips.Add(a[0],new History {Level=level,Until=until,Last=last});
+        return true;
+    }
+    void Load(long now) {
+        ips.Clear(); changed=false; malformed=false;
+        if(!File.Exists(State)) return;
+        foreach(string line in File.ReadAllLines(State)){
+            if(!AddRow(line,now)){ malformed=true; changed=true; }
+        }
+        if(malformed) {
+            if(!testing) File.Copy(State,State+".invalid",true);
+            Log("INVALID_STATE_ENTRY");
+        }
+    }
+    static void WriteFile(string path,string text) {
+        string temp=path+".new";
+        File.WriteAllText(temp,text,new UTF8Encoding(false));
+        if(File.Exists(path)) File.Replace(temp,path,null);else File.Move(temp,path);
+    }
+    void Save() {
+        WriteFile(State,String.Join(Environment.NewLine,ips.Where(p=>p.Value.Until>0)
+            .OrderBy(p=>p.Key,StringComparer.Ordinal)
+            .Select(p=>String.Join("\t",p.Key,p.Value.Level.ToString(),p.Value.Until.ToString(),p.Value.Last.ToString())).ToArray()));
+    }
+    bool Release(string addr, long expected,long now) {
+        History h;
+        if(Source(addr)==null || !ips.TryGetValue(addr,out h) || h.Until!=expected || h.Until<=now || h.Last<=0) return false;
+        // A release is only for this particular ban. Suppress old events on restarts, not future failures.
+        ips[addr]=new History{Level=0,Last=0,Until=now};
+        changed=true;
+        Log("RELEASE\t"+addr);
+        return true;
+    }
+
+    string[] Active(long now) {
+        return ips.Where(p=>p.Value.Until>now && p.Value.Last>0 && Source(p.Key)==p.Key).Select(p=>p.Key).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+    }
+    static void Free(object o) { if(o!=null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); }
+    static bool Same(string raw,string[] expected) {
+        if(String.IsNullOrWhiteSpace(raw)) return false;
+        var a = new HashSet<string>(StringComparer.Ordinal);
+        foreach(string part in raw.Split(',')) {
+            string v=part.Trim();
+            string[] pair=v.Split('-');
+            if(pair.Length==2 && pair[0]==pair[1]) v=pair[0];
+            else if(v.EndsWith("/255.255.255.255")||v.EndsWith("/32")||v.EndsWith("/128")) v=v.Split('/')[0];
+            string normalized=Source(v);
+            if(normalized==null) return false;
+            a.Add(normalized);
+        }
+        return a.SetEquals(expected);
+    }
+    static void Rule(dynamic rules,int protocol,string[] addresses) {
+        string name=Prefix+(protocol==6?"TCP":"UDP");
+        dynamic item=null;
+        try {
+            try { item=rules.Item(name); }
+            catch (FileNotFoundException) { }
+            catch (COMException e) { if (e.ErrorCode!=unchecked((int)0x80070002)) throw; }
+            if(item!=null && (string)item.Grouping!=Tag) throw new InvalidOperationException("Unexpected rule owner: "+name);
+            if(item!=null && ((int)item.Protocol!=protocol || (string)item.LocalPorts!="3389" ||
+                (int)item.Direction!=1 || (int)item.Action!=0 || (int)item.Profiles!=Int32.MaxValue))
+                throw new InvalidOperationException("Conflicting rule scope: "+name);
+            if(addresses.Length==0) {
+                if(item!=null) rules.Remove(name);
+                return;
+            }
+            if(addresses.Any(x=>String.IsNullOrEmpty(x)||Source(x)!=x)) throw new InvalidOperationException("Invalid source list");
+            if(item==null) {
+                item=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule",true));
+                item.Name=name;
+                item.Grouping=Tag;
+                item.Description="Temporary IP blocks for repeated remote desktop authentication failures. Managed by RdpLoginGuard.";
+                item.Protocol=protocol;
+                item.LocalPorts="3389";
+                item.RemoteAddresses=String.Join(",",addresses);
+                item.Direction=1;
+                item.Profiles=Int32.MaxValue;
+                item.Action=0;
+                item.Enabled=true;
+                rules.Add(item);
+            } else {
+                if((int)item.Protocol!=protocol || (string)item.LocalPorts!="3389" ||
+                    (int)item.Direction!=1 || (int)item.Action!=0 || (int)item.Profiles!=Int32.MaxValue)
+                    throw new InvalidOperationException("Rule edited externally: "+name);
+                if(!Same((string)item.RemoteAddresses,addresses)) item.RemoteAddresses=String.Join(",",addresses);
+                if(!(bool)item.Enabled) item.Enabled=true;
+            }
+        } finally { Free((object)item); }
+    }
+    static void Apply(string[] addresses) {
+        dynamic policy=null;
+        dynamic rules=null;
+        try {
+            policy=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2",true));
+            rules=policy.Rules;
+            // A failure on one transport must not prevent cleanup on the other.
+            Exception failure=null;
+            foreach(int protocol in new int[]{6,17}) {
+                try { Rule(rules,protocol,addresses); } catch(Exception e) { failure=e; }
+            }
+            if(failure!=null)throw failure;
+        } finally { Free((object)rules); Free((object)policy); }
+    }
+    // The event subscription wakes the reader immediately. A periodic read also covers missed notifications.
+    void Subscribe(long now) {
+        if(watcher!=null && !WatcherFailed) return;
+        if(watcher!=null) { watcher.Dispose(); watcher=null; }
+        if(now<watchAfter) return;
+        watchAfter=now+60*Sec;
+        WatcherFailed=false;
+        try {
+            watcher=new EventLogWatcher(new EventLogQuery(Channel,PathType.LogName,Filter));
+            watcher.EventRecordWritten+=delegate(object sender,EventRecordWrittenEventArgs ev) {
+                if(ev.EventException!=null) WatcherFailed=true;
+                if(ev.EventRecord!=null) ev.EventRecord.Dispose();
+                Wake.Set();
+            };
+            watcher.Enabled=true;
+        } catch(Exception ex) { WatcherFailed=true; Log("WATCH_RETRY\t"+ex.Message); }
+    }
+    static string Address(EventRecord e) {
+        if(e.Id!=140 || e.ProviderName!="Microsoft-Windows-RemoteDesktopServices-RdpCoreTS" || e.Version!=0) return null;
+        var props=e.Properties;
+        return props.Count==1 ? props[0].Value as string : null;
+    }
+
+
+    // A bounded re-read allows a restart to reuse the pending minute without duplicating failures.
+    List<Tuple<long,string>> ReadRecent(long now) {
+        var spec=new EventLogQuery(Channel,PathType.LogName,"*["+Condition+" and System[TimeCreated[timediff(@SystemTime) <= 70000]]]");
+        spec.ReverseDirection=true;
+        var batch=new List<Tuple<long,string>>();
+        var seen=new HashSet<long>();
+        long latest=0;
+        using(var reader=new EventLogReader(spec)){
+            while(true){
+                using(EventRecord e=reader.ReadEvent()){
+                    if(e==null)break;
+                    long id=e.RecordId.GetValueOrDefault();
+                    if(!seen.Add(id)||!e.TimeCreated.HasValue)continue;
+                    long stamp=e.TimeCreated.Value.ToUniversalTime().Ticks;
+                    if(stamp<started || stamp<now-Window || stamp>now+Sec)continue;
+                    if(latest==0){latest=id;if(latest<lastSeen)lastSeen=0;}
+                    if(id>lastSeen)scanned++;
+                    string addr=Address(e);
+                    if(addr==null)throw new InvalidDataException("Unrecognized RDP 140 schema");
+                    batch.Add(Tuple.Create(stamp,addr));
+                    if(batch.Count>=20000){full=true;break;}
+                }
+            }
+        }
+        batch.Reverse();
+        if(latest>0)lastSeen=latest;
+        return batch;
+    }
+    static string Compact(long now,IEnumerable<KeyValuePair<string,History>> entries) {
+        var b=new StringBuilder();
+        b.AppendLine(now.ToString(CultureInfo.InvariantCulture));
+        foreach(var p in entries.OrderBy(x=>x.Value.Until)){
+            if(p.Value.Until>now && p.Value.Last>0)
+                b.AppendLine(p.Key+"\t"+p.Value.Level+"\t"+p.Value.Until);
+        }
+        return b.ToString();
+    }
+    void Reconcile(long now,bool force) {
+        Expire(now);
+        bool audit=force || changed || lastCheck==0 || now-lastCheck>=15*Sec || lastCheck>now;
+        if(!audit)return;
+        // Commit to disk before applying a new ban. Cleanup must still run if saving an expiry fails.
+        if(changed) {
+            try {Save();}
+            catch {if(File.Exists(State)) {Load(now);Apply(Active(now));}throw;}
+        }
+        string[] list=Active(now);
+        Apply(list);
+        WriteFile(Path.Combine(View,"active.tsv"),Compact(now,ips));
+        if(malformed)WriteFile(Path.Combine(View,"state-warning.txt"),Stamp(now));
+        lastCheck=now;
+        changed=false;
+    }
+    int Maintenance(bool release,string ip,long expected) {
+        RefreshLocal();
+        using(Transaction()){
+            long now=Now();
+            Load(now);
+            if(release && !Release(ip,expected,now))return 6;
+            Reconcile(now,true);
+            if(!release)WriteFile(Path.Combine(View,"cleanup.txt"),Stamp(now));
+        }
+        return 0;
+    }
+    static string PortHealth() {
+        object key=Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp","PortNumber",0);
+        if(Convert.ToInt32(key)!=3389)return "port";
+        using (var c=new EventLogConfiguration(Channel)) if(!c.IsEnabled)return "disabled";
+        return "ok";
+    }
+    void Heartbeat(long now,string health){
+        string mode=watcher!=null && !WatcherFailed?"event+poll":"poll";
+        string status="UTC="+Stamp(now)+"\r\nLastReadUTC="+Stamp(now)+
+        "\r\nMode="+mode+"\r\nRdpFailuresSinceStart="+scanned+
+        "\r\nActiveBans="+Active(now).Length+"\r\nHealth="+health+"\r\n";
+        WriteFile(Status,status);
+        WriteFile(Path.Combine(View,"health.txt"),status);
+    }
+    int Run(){
+        using(var handle=new FileStream(Path.Combine(Data,"running.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+            string epochFile=Path.Combine(Data,"enabled-utc.txt");
+            long init=Now();
+            if(!File.Exists(epochFile)||!long.TryParse(File.ReadAllText(epochFile),out started)||started<=0||started>init) {
+                started=init;WriteFile(epochFile,started.ToString(CultureInfo.InvariantCulture));
+            }
+            Log("START\tRDP 3389 v2\t3/60s\t1h,24h,7d\tLAN exempt @@LAN@@.0/24");
+            int failures=0;
+            long lastHealth=0;
+            while(true){
+                try{
+                    long before=Now();
+                    if(started>before)started=before;
+                    Subscribe(before);
+                    full=false;
+                    var batch=ReadRecent(before);
+                    RefreshLocal();
+                    long now;
+                    using(Transaction()){
+                        now=Now();
+                        Load(now);
+                        Expire(now);
+                        foreach(var e in batch) if(e.Item1>=now-Window && e.Item1<=now)Failure(e.Item2,e.Item1);
+                        Reconcile(now,failures>0);
+                    }
+                    if(failures!=0 || now-lastHealth>=15*Sec || lastHealth>now || full){
+                        Heartbeat(now,full?"capacity":PortHealth());
+                        lastHealth=now;
+                    }
+                    failures=0;
+                    Wake.WaitOne(watcher!=null && !WatcherFailed?4000:1000);
+                    Thread.Sleep(150);
+                } catch(Exception ex) {
+                    if(++failures==1 || failures%10==0)Log("RETRY\t"+ex.GetType().Name+" "+ex.Message);
+                    if(failures>=30)throw;
+                    Thread.Sleep(2000);
+                }
+            }
+        }
+    }
+
+    static void Require(bool ok,string test) { if(!ok) throw new Exception("Test failed: "+test); }
+    static void Test() {
+        var m=new Guard(); m.testing=true;
+        long t=Now();
+        foreach(string s in new string[] { "@@LAN@@.1","@@LAN@@.6","@@LAN@@.254","127.0.0.1","::1","::ffff:@@LAN@@.4","fe80::22","0.0.0.0","::","*","1.2.3.4,5.6.7.8","1.2.3.4/0","bad",null }) {
+            for(int i=0;i<10;i++) m.Failure(s,t+i*Sec);
+        }
+        Require(m.ips.Count==0,"local and invalid IPs");
+        string a="192.0.2.90"; string b="2001:db8::2";
+        m.Failure(a,t);m.Failure(a,t+Sec);m.Failure(b,t+2*Sec);
+        Require(m.Active(t+2*Sec).Length==0,"two failures");
+        m.Failure(a,t+62*Sec);
+        Require(m.Active(t+62*Sec).Length==0,"sliding window");
+        m.Failure("::ffff:192.0.2.90",t+63*Sec);m.Failure(a,t+64*Sec);
+        long expiry=t+64*Sec+TimeSpan.TicksPerHour;
+        Require(m.Active(expiry-Sec).Single()==a && m.ips[a].Until==expiry,"first ban and mapping");
+        m.Failure(a,expiry-Sec);
+        m.Expire(expiry);
+        Require(m.Active(expiry).Length==0,"first expiration");
+        for(int i=0;i<3;i++) m.Failure(a,expiry+(i+1)*Sec);
+        expiry+=3*Sec+TimeSpan.TicksPerDay;
+        Require(m.ips[a].Until==expiry,"second ban");
+        m.Expire(expiry);
+        for(int i=0;i<3;i++) m.Failure(a,expiry+(i+1)*Sec);
+        expiry+=3*Sec+7*TimeSpan.TicksPerDay;
+        Require(m.ips[a].Until==expiry,"third ban");
+        m.Expire(expiry+Forget+Sec);
+        Require(m.ips.Count==0,"forget old history");
+        m.Failure(b,t);m.Failure(b,t+30*Sec);m.Failure(b,t+60*Sec);
+        Require(m.Active(t+61*Sec).Single()==b,"IPv6 and boundary");
+        Require(Same("192.0.2.90-192.0.2.90,2001:db8::2",new string[] {a,b}),"COM formatting");
+        Console.WriteLine("PASS: LAN, loopback, invalid input, per-IP, IPv4-mapped, IPv6, 60s, 1h/24h/7d, expiration, retention.");
+    }
+    static void Replay() {
+        var m=new Guard(); m.testing=true;
+        var q=new EventLogQuery(Channel,PathType.LogName,Filter);
+        int read=0,parsed=0;
+        using(var reader=new EventLogReader(q)) {
+            while(true) {
+                using(EventRecord e=reader.ReadEvent()) {
+                    if(e==null)break;
+                    read++;
+                    string value=Address(e);
+                    if(Source(value)==null || !e.TimeCreated.HasValue)continue;
+                    parsed++;
+                    long t=e.TimeCreated.Value.ToUniversalTime().Ticks;
+                    m.Expire(t);m.Failure(value,t);
+                }
+            }
+        }
+        Console.WriteLine("Read-only replay: records="+read+", external valid="+parsed+", simulated bans="+m.ips.Count(p=>p.Value.Level>0));
+        m.started=Now();
+        m.ReadRecent(Now());
+        Console.WriteLine("PASS: live event query (no changes).");
+    }
+
+    static void SafetyTests() {
+        var g=new Guard();g.testing=true;
+        long t=Now();
+        foreach(var i in Enumerable.Range(0,256)){
+            Require(Source("@@LAN@@."+i)==null && Source("::ffff:@@LAN@@."+i)==null,"LAN safety");
+        }
+        Require(Source("@@LOW@@.254")!=null && Source("@@HIGH@@.1")!=null,"boundary");
+        string a="198.51.100.2";
+        Local.Add(a);
+        Require(Source(a)==null && Source("::ffff:"+a)==null,"local NIC");
+        Local.Clear();
+        string row=a+"\t1\t"+(t+3600*Sec)+"\t"+t;
+        Require(g.AddRow(row,t),"restart");
+        Require(!g.AddRow(row,t),"duplicate");
+        Require(!g.Release(a,t,t+Sec),"stale release");
+        Require(g.Release(a,t+3600*Sec,t+Sec),"release");
+        for(int i=0;i<6;i++)g.Failure(a,t-i*Sec);
+        Require(g.Active(t+Sec).Length==0,"no rebanning from replay");
+        for(int i=0;i<3;i++)g.Failure(a,t+(2+i)*Sec);
+        Require(g.Active(t+5*Sec).Single()==a,"new failure accepted after release");
+        g.ips.Clear();
+        Require(!g.AddRow(row.Replace(a,"@@LAN@@.5"),t),"LAN injection");
+        Require(!g.AddRow(row.Replace(a,"::ffff:@@LAN@@.10"),t),"mapped LAN injection");
+        Require(!g.AddRow(row.Replace(a,"*"),t),"wildcard");
+        Require(!g.AddRow(row.Replace(a,"1.2.3.4/0"),t),"subnet");
+        Require(!g.AddRow(row.Replace(a,""),t),"empty");
+        Require(!g.AddRow(a+"\t1\t"+(t+86400*Sec)+"\t"+t,t),"invalid duration");
+        Require(!g.AddRow(a+"\t0\t"+(t+3600*Sec)+"\t0",t),"clock skew");
+        Require(!g.AddRow(row,t-1000*Sec),"future start");
+        Require(g.AddRow(row,t+4000*Sec),"restart after expiry");
+        g.Expire(t+4000*Sec);
+        Require(g.Active(t+4000*Sec).Length==0 && g.ips[a].Last==0,"expiry at restart");
+        Require(g.Active(t).Length==0,"no reactivation after clock change");
+        Require(g.AddRow(row.Replace(a,"2001:db8::1"),t),"v6");
+        Require(g.Active(t+Sec).Single()=="2001:db8::1","only block active");
+        Require(g.Active(t+3601*Sec).Length==0,"expired even before sweep");
+        Require(g.AddRow(row.Replace(a,"203.0.113.77"),t),"NIC change before");
+        Local.Add("203.0.113.77");
+        Require(!g.Active(t+Sec).Contains("203.0.113.77"),"NIC change after");
+        Local.Clear();
+        Console.WriteLine("PASS: entire /24, mapped, host, expiry, recovery, duplicate, limits, manual release, state validation and rollback.");
+    }
+    static int Main(string[] args){
+        try {
+            if(args.Length==1 && args[0]=="--self-test"){Test();SafetyTests();return 0;}
+            if(args.Length==1 && args[0]=="--replay"){Replay();return 0;}
+            if(!String.Equals(Root.TrimEnd('\\'),@"C:\Program Files\RdpLoginGuard",StringComparison.OrdinalIgnoreCase))return 8;
+            if(args.Length==3 && args[0]=="--release"){
+                if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))return 3;
+                long expected;
+                if(Source(args[1])==null || Source(args[1])!=args[1] || !long.TryParse(args[2],out expected))return 4;
+                return new Guard().Maintenance(true,args[1],expected);
+            }
+            if(args.Length!=1 || !WindowsIdentity.GetCurrent().IsSystem) return 3;
+            if(args[0]=="--monitor")return new Guard().Run();
+            if(args[0]=="--expire")return new Guard().Maintenance(false,null,0);
+            return 2;
+        } catch(Exception ex) {
+            if(WindowsIdentity.GetCurrent().IsSystem) new Guard().Log("STOP_ERROR\t"+ex.Message);
+            Console.Error.WriteLine(ex.ToString());return 1;
+        }
+    }
+}

@@ -1,0 +1,14 @@
+# New files are private unless explicitly selected.
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/SECURITY.md
+!/Build.ps1
+!/src/
+!/src/Guard.cs.in
+!/src/Panel.cs.in
+!/src/Panel.xaml.in
+!/tests/
+!/tests/Verify.ps1
+!/tests/Recovery.cs.in

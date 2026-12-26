@@ -1,0 +1,30 @@
+﻿    static int Main(){
+        try {
+            Test();SafetyTests();
+            Directory.CreateDirectory(Data);Directory.CreateDirectory(View);
+            string ip="192.0.2.91";
+            Guard g=new Guard();
+            long now=Now();
+            using(Transaction()){
+                g.Load(now);
+                for(int i=0;i<6;i++)g.Failure("@@LAN@@.9",now-6*Sec+i*Sec);
+                for(int i=0;i<3;i++)g.Failure(ip,now-3*Sec+i*Sec);
+                g.Reconcile(now,true);
+            }
+            long until=g.ips[ip].Until;
+            Require(observed.Single()==ip,"address scope");
+            Require(new Guard().Maintenance(false,null,0)==0 && observed.Single()==ip,"reboot simulation");
+            Require(new Guard().Maintenance(true,ip,until-1)==6 && observed.Single()==ip,"old UI selection");
+            Require(new Guard().Maintenance(true,ip,until)==0 && observed.Length==0,"single release");
+            long t=Now();
+            File.WriteAllText(State,ip+"\t1\t"+(t-2*Sec)+"\t"+(t-3602*Sec)+"\r\n@@LAN@@.6\t1\t"+(t+3600*Sec)+"\t"+t+"\r\ninvalid");
+            observed=new string[]{ip};
+            Require(new Guard().Maintenance(false,null,0)==0 && observed.Length==0,"expiry without monitor");
+            Require(File.Exists(State+".invalid"),"bad rows saved");
+            Require(File.ReadAllLines(State).Length==1,"valid expired row retained");
+            Require(File.ReadAllLines(Path.Combine(View,"active.tsv")).Length==1,"empty dashboard");
+            Console.WriteLine("PASS: offline recovery, replay protection and cleanup.");
+            return 0;
+        }catch(Exception e){Console.Error.WriteLine(e);return 1;}
+    }
+}
