@@ -97,6 +97,8 @@ $header = [DateTime]::UtcNow.Ticks.ToString() + [char]9 + '40'
 $before="1`toff`t6`n"
 $after="1`trdp`t6`nT`t1.2.3.2`n"
 Invoke-TestPolicy $before $after
+$summary = Get-Content "$root\View\feed.tsv"
+if (($summary[0] -split '\s+')[1] -ne 'waiting' -or @($summary | Where-Object {$_ -match '^F\s'}).Count -ne 39) { throw "Unexpected feed state after policy change $($summary[0])" }
 foreach ($name in $feedNames[0..1]){
     $r = $fw.Rules.Item($name)
     if($r.LocalPorts -ne $port.ToString() -or $r.RemoteAddresses.Split(',').Count -ne 39 -or
@@ -111,6 +113,12 @@ Test-PermanentAction '--feed-off' 0
 if ($fw.Rules.Item($names[0]).RemoteAddresses -notlike '192.0.2.90*') { throw 'Permanent rule lost' }
 Invoke-TestPolicy $before "1`toff`t6`nB`tTest`ttcp:80,443`t$now`nI`t1.2.3.4`t3155378975999999999`n"
 if ($fw.Rules.Item($feedNames[0]).LocalPorts -ne '80,443') { throw 'Custom scope failed' }
+$current = Get-Content "$root\Data\policy.dat" -Raw
+$deadline = ($current -split '\n')[0]
+$next = ($current.Substring($deadline.Length+1) -split '==\n')[0]
+$id=$profile.GetMethod('Id',$flags).Invoke($profile.GetMethod('Parse',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@($next)),@())
+Test-PermanentAction "--feed-confirm $id $deadline" 0
+if ((Get-Content "$root\Data\policy.dat" -TotalCount 1) -ne '0') {throw 'Policy confirmation failed'}
 $names += $feedNames
 Write-Output 'PASS: feed, exception, rollback, protocol scope, imports and independence.'
 $manual = 'Non-guard fixture'

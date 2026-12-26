@@ -111,6 +111,8 @@ class FeedTests {
             var data=new ThreatFeed.ListData{Published=now,IPs=ThreatFeed.Parse(sample)};
             var old=ThreatFeed.Decode(ThreatFeed.Encode(data));
             Check(data.IPs.SequenceEqual(old.IPs),"roundtrip");
+            var windows=ThreatFeed.Decode(ThreatFeed.Encode(data).Replace("\n","\r\n"));
+            Check(windows.IPs.SequenceEqual(data.IPs) && windows.Published==now,"Windows CRLF cache");
             Check(FeedRules.Chunk(data.IPs,0).Length==256 && FeedRules.Chunk(data.IPs,2).Length==1 &&
                 FeedRules.Chunk(data.IPs,3).Length==0,"chunk layout");
             foreach(string invalid in new[]{"<html>503</html>","*","::1","::ffff:1.2.3.4","1.2.3.4/16","0.0.0.0",

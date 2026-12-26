@@ -116,6 +116,8 @@ internal static class ThreatFeed {
         return data.Published.ToString(Inv)+"\t"+data.IPs.Length.ToString(Inv)+"\n"+String.Join("\n",data.IPs)+"\n";
     }
     internal static ListData Decode(string raw){
+        // Windows file writers use CRLF, while our cache writer uses LF.
+        raw=raw.Replace("\r\n","\n");
         int pos=raw.IndexOf('\n');
         if(pos<=0)throw new InvalidDataException();
         string[] fields=raw.Substring(0,pos).Split('\t');
