@@ -14,7 +14,7 @@ using System.Threading;
 using Microsoft.Win32;
 
 internal sealed class WindowsHost {
-    internal const string Version = "1.3.0";
+    internal const string Version = "1.3.1";
     internal const string Root = @"C:\Program Files\RdpLoginGuard";
     const string Product = "RdpLoginGuard";
     const string Monitor = Product, Expiry = Product + "Expiry";
@@ -77,7 +77,7 @@ internal sealed class WindowsHost {
             string name=FeedRules.Name(proto,i);
             dynamic item=Lookup(()=>rules.Item(name));
             if(item==null)continue;
-            if(installing || !FeedRules.Owned(item,proto,i))Conflict(name);
+            if(installing || !FeedRules.Owned((IGuardRule)item,proto,i))Conflict(name);
             if(delete)rules.Remove(name);
         }
     }

@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("RdpLoginGuard Setup")]
 [assembly: AssemblyProduct("RdpLoginGuard")]
 [assembly: AssemblyCompany("RdpLoginGuard contributors")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 
 internal sealed class Setup : Form {
     const string Title = "RdpLoginGuard";

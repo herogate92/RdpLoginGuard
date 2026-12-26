@@ -32,9 +32,12 @@ internal sealed class TrustedLan {
             || IPAddress.IsLoopback(ip) || ip.IsIPv4MappedToIPv6) return false;
         byte[] b = ip.GetAddressBytes();
         if (b.Length == 16) return (b[0]&224)==32; // global unicast only
-        return !(b[0]==0 || b[0]==10 || b[0]==127 || b[0]>=224 ||
-            (b[0]==100 && b[1]>=64 && b[1]<=127) || (b[0]==169 && b[1]==254) ||
-            (b[0]==172 && b[1]>=16 && b[1]<=31) || (b[0]==192 && b[1]==168));
+        return PublicPrefix(b[0],b[1]);
+    }
+    internal static bool PublicPrefix(int first,int second) {
+        return !(first==0 || first==10 || first==127 || first>=224 ||
+            (first==100 && second>=64 && second<=127) || (first==169 && second==254) ||
+            (first==172 && second>=16 && second<=31) || (first==192 && second==168));
     }
     internal string Adjacent(int offset) {
         return String.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}.", network[0], network[1],

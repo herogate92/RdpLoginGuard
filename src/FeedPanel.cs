@@ -10,6 +10,15 @@ using System.Windows.Input;
 
 sealed partial class Sample {
     internal int Port;
+    internal int TargetCount;
+    internal Dictionary<string,FeedRules.Plan> Expected;
+    internal void UseFeed(Sample other){
+        AsOf=other.AsOf;Deadline=other.Deadline;
+        Config=other.Config;Feed=other.Feed;Imports=other.Imports;Trusted=other.Trusted;
+        Expected=other.Expected;TargetCount=other.TargetCount;
+        FeedState=other.FeedState;FeedInfo=other.FeedInfo;FeedKnown=true;
+        Alerts.AddRange(other.Alerts);
+    }
     internal bool FeedKnown,HoursRead;
     internal long Deadline,AsOf;
     internal int[] Hours=new int[24];
@@ -23,8 +32,23 @@ sealed partial class AppView {
     static string Local(long ticks){
         return ticks==0?"—":ticks==DateTime.MaxValue.Ticks?"기한 없음":new DateTime(ticks,DateTimeKind.Utc).ToLocalTime().ToString("MM/dd HH:mm");
     }
+    static readonly SnapshotFile FeedFile=new SnapshotFile();
+    static Sample feedSnapshot;
+    static byte[] feedBytes;
+
     static void ReadFeed(Sample s){
-        var lines=Lines(FeedRules.ViewFile);
+        // A single background reader refreshes the view. Only immutable list
+        // results are shared. Check age and live firewall state on every pass.
+        var bytes=FeedFile.Read(View+FeedRules.ViewFile,2*Profile.MaxBytes);
+        if(!Object.ReferenceEquals(bytes,feedBytes) || feedSnapshot.Port!=s.Port){
+            var next=new Sample{Port=s.Port};
+            ParseFeed(next,SnapshotFile.Text(bytes).Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries));
+            feedSnapshot=next;feedBytes=bytes;
+        }
+        s.UseFeed(feedSnapshot);
+        if(Math.Abs(DateTime.UtcNow.Ticks-s.AsOf)>TimeSpan.FromMinutes(3).Ticks)s.Alerts.Add("목록 갱신 시각을 확인하세요.");
+    }
+    static void ParseFeed(Sample s,string[] lines){
         var h=lines.First().Split('\t');
         if(h.Length!=7 || h[0]!="2")throw new InvalidDataException();
         s.AsOf=long.Parse(h[2]);s.Deadline=long.Parse(h[5]);
@@ -37,7 +61,6 @@ sealed partial class AppView {
         string scope=p.Source=="off"?"수집 중지":new PortScope(p.Source,s.Port).Text;
         s.FeedInfo="IPsum "+p.Level+"+   ·   "+s.FeedState+"   ·   "+scope+"   ·   게시 "+Local(long.Parse(h[3]))+"   ·   갱신 시도 "+Local(long.Parse(h[4]));
         if(!new[]{"ok","off","waiting"}.Contains(h[1]))s.Alerts.Add("외부 목록 "+s.FeedState+".");
-        if(Math.Abs(DateTime.UtcNow.Ticks-s.AsOf)>TimeSpan.FromMinutes(3).Ticks)s.Alerts.Add("목록 갱신 시각을 확인하세요.");
         for(int j=1;j<n;j++){
             var a=lines[j].Split('\t');
             if(a.Length!=2 || !FeedRules.PublicIP(a[1]))throw new InvalidDataException();
@@ -50,31 +73,39 @@ sealed partial class AppView {
             foreach(var r in b.Rows)s.Imports.Add(new Item(r.Key,b.Name,area,Local(r.Value),
                 r.Value<=s.AsOf?"만료":p.Trust.Contains(r.Key)?"신뢰":s.Safe.Contains(r.Key)?"보호":"차단 대상"));
         }
+        s.Expected=FeedRules.Plans(p,s.Feed.Select(x=>x.A).ToArray(),s.Port,s.AsOf,s.Safe);
+        s.TargetCount=s.Imports.Where(x=>x.E=="차단 대상").Concat(s.Feed).Select(x=>x.A).Distinct().Count();
         s.FeedKnown=true;
     }
-    static void CheckFeedRules(Sample s,object obj){
-        dynamic rules=obj;
+    static void CheckFeedRules(Sample s,IGuardRules rules){
         bool good=s.FeedKnown;
-        var expected=FeedRules.Plans(s.Config,s.Feed.Select(x=>x.A).ToArray(),s.Port,s.AsOf,s.Safe);
+        var expected=s.Expected??new Dictionary<string,FeedRules.Plan>();
+        var present=Firewall.ListNames(rules);
         foreach(int proto in FeedRules.Protocols)for(int i=0;i<FeedRules.Slots;i++){
             var name=FeedRules.Name(proto,i);
             FeedRules.Plan plan;bool want=expected.TryGetValue(name,out plan);
-            dynamic r=FindRule(rules,name);
+            if(!want && present!=null && !present.Contains(name))continue;
+            IGuardRule r=Firewall.Find(rules,name);
             try{
-                if(r==null?want:!want || !plan.Correct((object)r))good=false;
-            }finally{ComFree((object)r);}
+                if(r==null?want:!want || !plan.Correct(r))good=false;
+            }finally{Firewall.Free(r);}
         }
         if(!good)s.Alerts.Add("직접 등록·외부 목록과 방화벽을 확인하세요.");
         s.Check("목록 차단 규칙",good?"일치":"확인 필요","예상 규칙 "+expected.Count+"개   ·   IPsum "+s.FeedState);
     }
+    int[] chartData;
+    long chartHour;
     void DrawDashboard(Sample s){
-        var targets=s.Imports.Where(x=>x.E=="차단 대상").Concat(s.Feed).Select(x=>x.A).Distinct().Count();
+        var targets=s.TargetCount;
         Text("ListCount",s.FeedKnown?targets.ToString("N0")+"개":"—");
         Text("FeedSummary","IPsum "+s.FeedState+"   ·   신뢰 "+s.Config.Trust.Count+"개");
         Text("PortLabel","이 PC    /    RDP   TCP · UDP "+(s.Port>0?s.Port.ToString():"확인 필요"));
         Find<Border>("Pending").Visibility=s.Deadline>0?Visibility.Visible:Visibility.Collapsed;
         Text("Rollback",s.Deadline==0?"":new DateTime(s.Deadline,DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss")+"까지 변경 유지 확인이 없으면 이전 정책으로 복구합니다.");
         Text("ChartTotal",s.HoursRead?"최근 24개 시간대   ·   "+s.Hours.Sum().ToString("N0")+"건":"로그 확인 필요");
+        long hour=DateTime.UtcNow.Ticks/TimeSpan.TicksPerHour;
+        if(chartHour==hour && chartData!=null && chartData.SequenceEqual(s.Hours))return;
+        chartData=s.Hours;chartHour=hour;
         var graph=Find<UniformGrid>("Bars");
         graph.Children.Clear();
         int max=Math.Max(1,s.Hours.Max());

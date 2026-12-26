@@ -7,8 +7,8 @@ $stage = Join-Path $Output ('verify-'+[guid]::NewGuid().ToString('N'))
 & (Join-Path $root 'Build.ps1') -Packaged -Output $stage
 $Output = (Resolve-Path -LiteralPath $Output).Path
 $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$name = 'RdpLoginGuard-Setup-1.3.0-x64.exe'
-$sources = @((Join-Path $root 'src\Profile.cs'),(Join-Path $root 'src\FeedRules.cs'),(Join-Path $root 'src\TrustedLan.cs'), (Join-Path $PSScriptRoot 'Setup.cs'),
+$name = 'RdpLoginGuard-Setup-1.3.1-x64.exe'
+$sources = @((Join-Path $root 'src\Firewall.cs'),(Join-Path $root 'src\Profile.cs'),(Join-Path $root 'src\FeedRules.cs'),(Join-Path $root 'src\TrustedLan.cs'), (Join-Path $PSScriptRoot 'Setup.cs'),
              (Join-Path $PSScriptRoot 'WindowsHost.cs'))
 $flags = @('/nologo','/platform:x64','/optimize+','/r:Microsoft.CSharp.dll',
            '/r:System.Drawing.dll','/r:System.Windows.Forms.dll')

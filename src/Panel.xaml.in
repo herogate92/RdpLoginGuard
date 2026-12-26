@@ -35,7 +35,7 @@
   <Grid.ColumnDefinitions><ColumnDefinition Width="188"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <Border Background="#10263D" Padding="12,22,12,16">
    <DockPanel>
-    <StackPanel DockPanel.Dock="Bottom" Margin="13,0"><TextBlock Text="RdpLoginGuard   1.3" FontSize="12" Foreground="#A9BDD4"/><TextBlock Name="LanFooter" TextWrapping="Wrap" Margin="0,5,0,0" FontSize="11" Foreground="#8BABCA"/></StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="13,0"><TextBlock Text="RdpLoginGuard   1.3.1" FontSize="12" Foreground="#A9BDD4"/><TextBlock Name="LanFooter" TextWrapping="Wrap" Margin="0,5,0,0" FontSize="11" Foreground="#8BABCA"/></StackPanel>
     <StackPanel>
      <StackPanel Orientation="Horizontal" Margin="12,2,0,20">
       <Viewbox Width="25" Height="29"><Canvas Width="24" Height="27"><Path Data="M12,1 L22,5 L22,12 Q21,21 12,26 Q3,21 2,12 L2,5Z" Fill="#174D62" Stroke="#5DE4C8" StrokeThickness="2"/><Path Data="M7,13 L10,16 L17,9" Stroke="White" StrokeThickness="2.2"/></Canvas></Viewbox>

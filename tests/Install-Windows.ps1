@@ -11,7 +11,7 @@ $arp = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RdpLoginGuard'
 $link = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'RdpLoginGuard.lnk'
 if ((Test-Path $root) -or (Test-Path $arp) -or (Test-Path $link)) { throw 'Not a clean runner' }
 $tasks = 'RdpLoginGuard','RdpLoginGuardExpiry'
-$installer = (Resolve-Path '.\build\release\RdpLoginGuard-Setup-1.3.0-x64.exe').Path
+$installer = (Resolve-Path '.\build\release\RdpLoginGuard-Setup-1.3.1-x64.exe').Path
 $module = [Reflection.Assembly]::LoadFile($installer)
 $flags = [Reflection.BindingFlags]'NonPublic,Instance,Public'
 function New-TestObject($Type, [object[]]$Arguments) {
@@ -119,6 +119,14 @@ $next = ($current.Substring($deadline.Length+1) -split '==\n')[0]
 $id=$profile.GetMethod('Id',$flags).Invoke($profile.GetMethod('Parse',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@($next)),@())
 Test-PermanentAction "--feed-confirm $id $deadline" 0
 if ((Get-Content "$root\Data\policy.dat" -TotalCount 1) -ne '0') {throw 'Policy confirmation failed'}
+Start-ScheduledTask -TaskName 'RdpLoginGuard'
+for ($i=0;$i -lt 20;$i++) {
+    Start-Sleep -Milliseconds 500
+    $healthy = Start-Process -FilePath "$root\RdpGuardPanel.exe" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
+    if ($healthy.ExitCode -eq 0) { break }
+}
+if ($healthy.ExitCode -ne 0) { throw 'Dashboard failed to reconcile the custom list and permanent entry' }
+Stop-ScheduledTask -TaskName 'RdpLoginGuard'
 $names += $feedNames
 Write-Output 'PASS: feed, exception, rollback, protocol scope, imports and independence.'
 $manual = 'Non-guard fixture'

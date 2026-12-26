@@ -43,7 +43,7 @@ internal static class ThreatFeed {
     static byte[] Download(string url){
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         var req=(HttpWebRequest)WebRequest.Create(url);
-        req.Method="GET";req.UserAgent="RdpLoginGuard/1.3";
+        req.Method="GET";req.UserAgent="RdpLoginGuard/1.3.1";
         req.AllowAutoRedirect=false;req.UseDefaultCredentials=false;req.Proxy=null;
         req.Timeout=12000;req.ReadWriteTimeout=10000;
         var timer=System.Diagnostics.Stopwatch.StartNew();
@@ -131,15 +131,12 @@ internal static class ThreatFeed {
         if(data==null || !data.Fresh(now))return new string[0];
         return data.IPs.Where(ip=>!skip.Contains(ip) && !safe.Contains(ip)).ToArray();
     }
-    static void Free(object o){if(o!=null && Marshal.IsComObject(o))Marshal.FinalReleaseComObject(o);}
-    static void Rule(dynamic rules,int protocol,int index,FeedRules.Plan plan){
+    static void Rule(IGuardRules rules,int protocol,int index,FeedRules.Plan plan){
         string[] chunk=plan==null?new string[0]:plan.IPs;
         string name=FeedRules.Name(protocol,index);
-        dynamic item=null;
+        IGuardRule item=null;
         try{
-            try{item=rules.Item(name);}
-            catch(FileNotFoundException){}
-            catch(COMException ex){if(ex.ErrorCode!=unchecked((int)0x80070002))throw;}
+            item=Firewall.Find(rules,name);
             if(item!=null && !FeedRules.Owned(item,protocol,index))
                 throw new InvalidOperationException("Conflicting feed rule");
             if(chunk.Length==0){if(item!=null)rules.Remove(name);return;}
@@ -148,7 +145,7 @@ internal static class ThreatFeed {
 #if LIST_TEST
                 item=new MockRule();
 #else
-                item=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule",true));
+                item=Firewall.NewRule();
 #endif
                 item.Name=name;item.Grouping=FeedRules.Owner;item.Description=FeedRules.Marker;
                 item.Protocol=protocol;if(protocol!=FeedRules.Any)item.LocalPorts=plan.Ports;
@@ -156,45 +153,63 @@ internal static class ThreatFeed {
                 item.Direction=1;item.Profiles=Int32.MaxValue;item.Action=0;item.Enabled=true;
                 rules.Add(item);
             }else{
-                if(protocol!=FeedRules.Any && (string)item.LocalPorts!=plan.Ports){
+                bool portsChanged=protocol!=FeedRules.Any && (string)item.LocalPorts!=plan.Ports;
+                bool addressesChanged=!FeedRules.Matches(item.RemoteAddresses,chunk);
+                if(!portsChanged && !addressesChanged && item.Enabled)return;
+                if(portsChanged){
                     item.Enabled=false;
                     item.LocalPorts=plan.Ports;
                 }
-                if(!FeedRules.Matches((string)item.RemoteAddresses,chunk))item.RemoteAddresses=String.Join(",",chunk);
+                if(addressesChanged)item.RemoteAddresses=String.Join(",",chunk);
                 if(!(bool)item.Enabled)item.Enabled=true;
             }
-            if(!plan.Correct((object)item))throw new InvalidDataException();
-        }finally{Free((object)item);}
+            if(!plan.Correct(item))throw new InvalidDataException();
+        }finally{Firewall.Free(item);}
     }
     static void Apply(Dictionary<string,FeedRules.Plan> plans){
-        dynamic policy=null,rules=null;
+        IGuardPolicy policy=null;IGuardRules rules=null;
         try{
 #if LIST_TEST
             rules=MockRules.Instance;
 #else
-            policy=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2",true));
+            policy=Firewall.Open();
             rules=policy.Rules;
 #endif
             bool failed=false;
+            var present=Firewall.ListNames(rules);
             for(int i=0;i<FeedRules.Slots;i++){
-
                 foreach(int proto in FeedRules.Protocols)try{
                     FeedRules.Plan plan;
-                    plans.TryGetValue(FeedRules.Name(proto,i),out plan);
+                    var key=FeedRules.Name(proto,i);
+                    if(!plans.TryGetValue(key,out plan) && present!=null && !present.Contains(key))continue;
                     Rule(rules,proto,i,plan);
                 }catch{failed=true;}
             }
             if(failed)throw new InvalidOperationException("Could not reconcile feed rules");
-        }finally{Free((object)rules);Free((object)policy);}
+        }finally{Firewall.Free(rules);Firewall.Free(policy);}
     }
     static string Cache(int level){return "feed"+level+".cache";}
+    static readonly SnapshotFile policyFile=new SnapshotFile();
+    static byte[] lastBytes;
+    static PolicyState validated;
     static PolicyState State(){
-        if(!File.Exists(PathFor(FeedRules.Flag)))return new PolicyState();
-        try{return PolicyState.Decode(Read(FeedRules.Flag));}
-        catch(Exception ex){
-            if(ex is FormatException || ex is OverflowException || ex is ArgumentException || ex is IndexOutOfRangeException)
-                throw new InvalidDataException("Invalid policy",ex);
-            throw;
+        lock(policyFile){
+            try{
+                byte[] bytes;
+                try{bytes=policyFile.Read(PathFor(FeedRules.Flag),2*Profile.MaxBytes+64);}
+                catch(FileNotFoundException){return new PolicyState();}
+                if(!Object.ReferenceEquals(bytes,lastBytes)){
+                    var decoded=PolicyState.Decode(SnapshotFile.Text(bytes));
+                    validated=decoded;lastBytes=bytes;
+                }
+                // Readers expire or confirm their own envelope. Published profiles
+                // are immutable; any edits are made to a separate copy.
+                return new PolicyState{Current=validated.Current,Previous=validated.Previous,Deadline=validated.Deadline};
+            }catch(Exception ex){
+                if(ex is FormatException || ex is OverflowException || ex is ArgumentException || ex is IndexOutOfRangeException)
+                    throw new InvalidDataException("Invalid policy",ex);
+                throw;
+            }
         }
     }
     static void Persist(PolicyState state){Save(PathFor(FeedRules.Flag),state.Encode());}
@@ -257,7 +272,7 @@ internal static class ThreatFeed {
             RestoreDue(s);
             string action=args[0];
             if(action=="--feed-off" && args.Length==1){
-                s.Revert();s.Current.Source="off";Persist(s);Sync(s);return 0;
+                s.Revert();s.Current=s.Current.Copy();s.Current.Source="off";Persist(s);Sync(s);return 0;
             }
             if(action=="--feed-refresh" && args.Length==1){
                 if(s.Current.Source=="off")return 4;

@@ -120,35 +120,29 @@ sealed partial class AppView {
             s.History.Add(new Item(LocalTime(Parse(p[0])),p[2],action,detail));
         }
     }
-    static void ComFree(object obj){if(obj!=null && Marshal.IsComObject(obj))Marshal.FinalReleaseComObject(obj);}
-    static object FindRule(dynamic rules,string name) {
-        try {return rules.Item(name);}
-        catch(FileNotFoundException){return null;}
-        catch(COMException ex){if(ex.ErrorCode==unchecked((int)0x80070002))return null;throw;}
-    }
     static void ReadFirewall(Sample s) {
-        dynamic fw=null, rules=null;
+        IGuardPolicy fw=null;IGuardRules rules=null;
         try{
-            fw=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2",true));
+            fw=Firewall.Open();
             rules=fw.Rules;
-            try{CheckFeedRules(s,(object)rules);}catch{s.Alerts.Add("선제 차단 규칙을 대조하지 못했습니다.");}
+            try{CheckFeedRules(s,rules);}catch{s.Alerts.Add("선제 차단 규칙을 대조하지 못했습니다.");}
             int current=fw.CurrentProfileTypes;
             bool enabled=current!=0;
-            foreach(int n in new int[]{1,2,4})if((current&n)!=0 && !fw.FirewallEnabled(n))enabled=false;
+            foreach(int n in new int[]{1,2,4})if((current&n)!=0 && !fw[n])enabled=false;
             s.Check("Windows 방화벽",enabled?"켜짐":"점검 필요","현재 사용 중인 네트워크 프로필 기준");
             if(!enabled)s.Alerts.Add("현재 네트워크의 방화벽을 확인하세요.");
             var expected=new HashSet<string>(s.Blocks.Select(r=>r.A));
             var currentIPs=new HashSet<string>();
             bool good=s.CanSee;
             foreach(int p in new int[]{6,17}){
-                dynamic r=FindRule(rules,FwTag+(p==6?"TCP":"UDP"));
+                IGuardRule r=Firewall.Find(rules,FwTag+(p==6?"TCP":"UDP"));
                 if(r==null){if(expected.Count!=0)good=false;continue;}
                 try {
                     var listed=((string)r.RemoteAddresses).Split(',').Select(x=>Canon(x)).ToArray();
                     currentIPs.UnionWith(listed);
                     if(!(bool)r.Enabled || (int)r.Action!=0 || (int)r.Direction!=1 || (int)r.Protocol!=p ||
                        (string)r.LocalPorts!=RdpPort.Value(s.Port) || (int)r.Profiles!=Int32.MaxValue || (string)r.Grouping!="RdpLoginGuard" || !expected.SetEquals(listed))good=false;
-                }finally{ComFree((object)r);}
+                }finally{Firewall.Free(r);}
             }
             foreach(string ip in currentIPs.Where(x=>!expected.Contains(x)))s.Blocks.Add(new Item(ip.Length==0?"주소 범위 확인":ip,"확인 필요","—","목록 불일치","RDP "+s.Port));
             int pinned=s.Blocks.Count(x=>x.Ticket<0);
@@ -156,7 +150,7 @@ sealed partial class AppView {
             s.FWOk=enabled && good;
             s.Check("RDP 차단 규칙",good?"일치":"불일치","TCP · UDP "+s.Port+"와 차단 목록 대조");
             if(!good)s.Alerts.Add("RDP 차단 내역과 방화벽 규칙을 확인하세요.");
-            dynamic manual=FindRule(rules,"@@MANUAL@@");
+            IGuardRule manual=Firewall.Find(rules,"@@MANUAL@@");
             if(manual!=null){
                 try{
                     if((int)manual.Direction==1 && (int)manual.Action==0 && (bool)manual.Enabled) {
@@ -164,9 +158,9 @@ sealed partial class AppView {
                             string ip=Canon(part); if(ip!="")s.Blocks.Add(new Item(ip,"수동","기한 없음","직접 관리","모든 포트"));
                         }
                     }
-                }finally{ComFree((object)manual);}
+                }finally{Firewall.Free(manual);}
             }
-        }finally {ComFree((object)rules);ComFree((object)fw);}
+        }finally {Firewall.Free(rules);Firewall.Free(fw);}
     }
     static void ReadRecent(Sample s, DateTime now) {
         var q=new EventLogQuery(Channel,PathType.LogName,"*[System[EventID=140 and TimeCreated[timediff(@SystemTime) <= 86400000]]]");
@@ -177,9 +171,10 @@ sealed partial class AppView {
             while(records<3000){
                 using(var e=reader.ReadEvent()){
                     if(e==null)break;
-                    if(!e.TimeCreated.HasValue || e.Properties.Count==0)continue;
+                    var props=e.Properties;
+                    if(!e.TimeCreated.HasValue || props.Count==0)continue;
                     records++;
-                    string ip=Canon(e.Properties[0].Value as string ?? "");
+                    string ip=Canon(props[0].Value as string ?? "");
                     if(ip=="")ip="주소 미확인";
                     var ts=e.TimeCreated.Value.ToUniversalTime();
                     int bucket=(int)((now.Ticks/TimeSpan.TicksPerHour)-(ts.Ticks/TimeSpan.TicksPerHour));
@@ -389,7 +384,8 @@ sealed partial class AppView {
         Find<Button>("Release").Click+=(a,b)=>Unblock();
         w.PreviewKeyDown+=(a,b)=>{if(b.Key==Key.F5){Refresh();b.Handled=true;}};
         timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
-        timer.Tick+=(a,b)=>Refresh();
+        timer.Tick+=(a,b)=>{if(w.WindowState!=WindowState.Minimized)Refresh();};
+        w.StateChanged+=(a,b)=>{if(w.WindowState!=WindowState.Minimized)Refresh();};
         w.Closed+=(a,b)=>timer.Stop();
         SelectTab(7);
     }
@@ -415,7 +411,7 @@ sealed partial class AppView {
         s.Recent.Add(new Item("203.0.113.94","2회","12/26  19:54:00","12/26  19:36:11","—"));
         s.Config.Batches.Add(new Batch{Name="목록 01",Scope="tcp:80,443"});
         s.Imports.Add(new Item("198.51.100.5","목록 01","TCP 80,443","기한 없음","차단 대상"));
-        s.Checked="20:20:15";
+        s.TargetCount=4;s.Checked="20:20:15";
         Show(s);table.SelectedIndex=0;
         var search=Find<TextBox>("Search");
         search.Text="192.0.2.";

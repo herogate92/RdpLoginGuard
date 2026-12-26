@@ -4,16 +4,37 @@ using System.IO;
 using System.Collections.Generic;
 
 // No firewall or registry calls. Only --online contacts the published feed.
-class MockRule {
+class MockRule : IGuardRule {
     public string Name{get;set;} public string Grouping{get;set;} public string Description{get;set;}
     public string LocalPorts{get;set;} public string RemoteAddresses{get;set;} public int Protocol{get;set;}
     public int Profiles{get;set;} public int Action{get;set;} public int Direction{get;set;} public bool Enabled{get;set;}
 }
-class MockRules {
+class MockRules : IGuardRules {
     public static MockRules Instance=new MockRules();
     public Dictionary<string,MockRule> Rules=new Dictionary<string,MockRule>();
-    public MockRule Item(string name){return Rules.ContainsKey(name)?Rules[name]:null;}
-    public void Add(MockRule item){Rules.Add(item.Name,item);}
+    public bool Unstable;
+    public int Count {get{return Rules.Count+(Unstable?1:0);}}
+    public object NewEnum(){return new Cursor(Rules.Values.ToArray());}
+    sealed class Cursor : System.Runtime.InteropServices.ComTypes.IEnumVARIANT {
+        readonly MockRule[] items;
+        int offset;
+        public Cursor(MockRule[] rules){items=rules;}
+        public int Next(int count,object[] dest,IntPtr fetched){
+            int n=Math.Min(items.Length-offset,count);
+            Array.Copy(items,offset,dest,0,n);offset+=n;
+            System.Runtime.InteropServices.Marshal.WriteInt32(fetched,n);
+            return n==count?0:1;
+        }
+        public int Skip(int count){throw new NotSupportedException();}
+        public int Reset(){offset=0;return 0;}
+        public System.Runtime.InteropServices.ComTypes.IEnumVARIANT Clone(){throw new NotSupportedException();}
+    }
+    public int Item(string name,out IGuardRule rule){
+        MockRule result;
+        Rules.TryGetValue(name,out result);
+        rule=result;return result==null?Firewall.Missing:0;
+    }
+    public void Add(IGuardRule item){Rules.Add(item.Name,(MockRule)item);}
     public void Remove(string name){Rules.Remove(name);}
 }
 class FeedTests {
@@ -25,6 +46,23 @@ class FeedTests {
         string args;
         using(var map=Profile.Share(System.Text.Encoding.UTF8.GetBytes(next.Store()),out args))
             return ThreatFeed.Configure(("--feed-apply "+old.Id()+" "+args).Split(' '));
+    }
+    static void Optimizations(){
+        foreach(var ip in new[]{null,"","1.2.03.4","1.2.3.900","1.2.3","1.2.3.4.","1.2.3.4/32",
+            "１.2.3.4"," 1.2.3.4","1.2.3.4\n","10.0.0.1","127.0.0.1","192.168.0.1",
+            "172.31.255.0","192.0.2.90","203.0.113.77","198.51.100.2","255.255.255.255"})
+            Check(!FeedRules.PublicIP(ip),"non-public or non-canonical address");
+        Check(FeedRules.PublicIP("172.32.0.0") && FeedRules.PublicIP("1.2.3.4"),"public addresses");
+        var mock=new MockRules();
+        for(int j=0;j<127;j++)mock.Add(new MockRule{Name="unrelated "+j});
+        string last=FeedRules.Name(FeedRules.Any,FeedRules.Slots-1);
+        mock.Add(new MockRule{Name=last});
+        Check(Firewall.ListNames(mock).SetEquals(new[]{last}),"exact batch boundary");
+        mock.Add(new MockRule{Name=FeedRules.Name(6,0)});
+        Check(Firewall.ListNames(mock).Count==2,"partial last batch");
+        mock.Unstable=true;
+        Check(Firewall.ListNames(mock)==null,"full audit on collection change");
+        Console.WriteLine("PASS: canonical IPv4, enumeration boundaries and fallback.");
     }
     static void Integration(){
         const int port=43989;
@@ -62,10 +100,24 @@ class FeedTests {
         Directory.CreateDirectory(Path.Combine(dir,"View"));
         var rules=MockRules.Instance.Rules;
         string file=Path.Combine(data,FeedRules.Flag);
+        var snapshot=new SnapshotFile();
+        var path=Path.Combine(data,"snapshot.test");
+        File.WriteAllText(path,new string('a',8193));
+        var stamp=File.GetLastWriteTimeUtc(path);
+        var first=snapshot.Read(path,9000);
+        Check(Object.ReferenceEquals(first,snapshot.Read(path,9000)),"unchanged data");
+        File.WriteAllText(path,new string('a',8192)+"b");
+        File.SetLastWriteTimeUtc(path,stamp);
+        Check(snapshot.Read(path,9000)[8192]=='b' && first[8192]=='a',"same length and time, changed tail");
         var original=new ThreatFeed.ListData{Published=now,IPs=ThreatFeed.Parse(List(513))};
         File.WriteAllText(Path.Combine(data,"feed6.cache"),ThreatFeed.Encode(original));
         Check(Apply(off,p)==0 && rules.Count==8,"apply through memory transport");
         Check(Apply(off,p)==6 && ThreatFeed.Trusted().SetEquals(p.Trust),"stale settings");
+        var saved=File.ReadAllText(file);
+        File.WriteAllText(file,saved.Replace("1.2.3.8","1.2.3.9"));
+        Check(ThreatFeed.Trusted().SetEquals(new[]{"1.2.3.9"}),"policy changed in place");
+        File.WriteAllText(file,saved);
+        Check(ThreatFeed.Trusted().SetEquals(p.Trust),"policy restored");
         var active=PolicyState.Decode(File.ReadAllText(file));
         Check(ThreatFeed.Configure(new[]{"--feed-confirm",p.Id(),active.Deadline.ToString()})==0,"keep");
         var all=p.Copy();all.Source="all";
@@ -105,6 +157,7 @@ class FeedTests {
                     download.IPs.Length,new DateTime(download.Published,DateTimeKind.Utc));}
                 return 0;
             }
+            Optimizations();
             Integration();
             long now=DateTime.UtcNow.Ticks;
             string sample=List(513);

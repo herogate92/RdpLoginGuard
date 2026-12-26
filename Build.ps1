@@ -37,10 +37,10 @@ function Save-Source([string]$file,[string]$contents) {
     [IO.File]::WriteAllText((Join-Path $Output $file),$contents,[Text.UTF8Encoding]::new($true))
 }
 function Invoke-GuardCompiler([string[]]$CompilerOptions) {
-    $shared = @((Join-Path $PSScriptRoot 'src\TrustedLan.cs'),(Join-Path $PSScriptRoot 'src\FeedRules.cs'),(Join-Path $PSScriptRoot 'src\Profile.cs'),(Join-Path $PSScriptRoot 'src\Input.cs'))
+    $shared = @((Join-Path $PSScriptRoot 'src\Firewall.cs'),(Join-Path $PSScriptRoot 'src\TrustedLan.cs'),(Join-Path $PSScriptRoot 'src\FeedRules.cs'),(Join-Path $PSScriptRoot 'src\Profile.cs'),(Join-Path $PSScriptRoot 'src\Input.cs'))
     if ($CompilerOptions -contains 'Panel.cs') { $shared += (Join-Path $PSScriptRoot 'src\FeedPanel.cs'); $shared += (Join-Path $PSScriptRoot 'src\Dialogs.cs') }
     else { $shared += (Join-Path $PSScriptRoot 'src\ThreatFeed.cs') }
-    & $csc /nologo /optimize+ /platform:x64 /r:Microsoft.CSharp.dll /r:System.Runtime.Serialization.dll @CompilerOptions @shared
+    & $csc /nologo /optimize+ /platform:x64 /r:System.Runtime.Serialization.dll @CompilerOptions @shared
     if($LASTEXITCODE -ne 0){throw 'C# compilation failed'}
 }
 Push-Location -LiteralPath $Output

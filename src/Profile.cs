@@ -181,3 +181,43 @@ internal sealed class PolicyState {
         return state;
     }
 }
+
+// Files are committed by atomic replace. Compare bytes through the same open
+// handle, so even replacements with the same size and timestamp invalidate.
+internal sealed class SnapshotFile {
+    byte[] previous;
+    readonly byte[] buffer=new byte[8192];
+
+    internal byte[] Read(string path,int limit){
+        if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
+        using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
+            long size=file.Length;
+            if(size<=0 || size>limit)throw new InvalidDataException();
+            if(previous!=null && previous.Length==size && Equal(file,previous))return previous;
+            file.Position=0;
+            byte[] data=new byte[(int)size];
+            int offset=0;
+            while(offset<data.Length){
+                int read=file.Read(data,offset,data.Length-offset);
+                if(read==0)throw new EndOfStreamException();
+                offset+=read;
+            }
+            previous=data;
+            return data;
+        }
+    }
+    bool Equal(Stream file,byte[] data){
+        int pos=0;
+        while(pos<data.Length){
+            int n=file.Read(buffer,0,Math.Min(data.Length-pos,buffer.Length));
+            if(n==0)return false;
+            for(int j=0;j<n;j++)if(buffer[j]!=data[pos+j])return false;
+            pos+=n;
+        }
+        return true;
+    }
+    internal static string Text(byte[] raw){
+        int offset=raw.Length>=3 && raw[0]==0xef && raw[1]==0xbb && raw[2]==0xbf?3:0;
+        return new UTF8Encoding(false,true).GetString(raw,offset,raw.Length-offset);
+    }
+}

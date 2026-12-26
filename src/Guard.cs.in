@@ -52,6 +52,7 @@ sealed class Guard {
     long lastSeen;
 
     long lastCheck;
+    long nextExpiry=long.MaxValue;
     long watchAfter;
     EventLogWatcher watcher;
     long scanned;
@@ -241,7 +242,6 @@ sealed class Guard {
         if(policyFault)return new string[0];
         return ips.Where(p=>p.Value.Until>now && p.Value.Last>0 && !trusted.Contains(p.Key) && Source(p.Key)==p.Key).Select(p=>p.Key).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
     }
-    static void Free(object o) { if(o!=null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); }
     static bool Same(string raw,string[] expected) {
         if(String.IsNullOrWhiteSpace(raw)) return false;
         var a = new HashSet<string>(StringComparer.Ordinal);
@@ -256,13 +256,11 @@ sealed class Guard {
         }
         return a.SetEquals(expected);
     }
-    static void Rule(dynamic rules,int protocol,string[] addresses) {
+    static void Rule(IGuardRules rules,int protocol,string[] addresses) {
         string name=Prefix+(protocol==6?"TCP":"UDP");
-        dynamic item=null;
+        IGuardRule item=null;
         try {
-            try { item=rules.Item(name); }
-            catch (FileNotFoundException) { }
-            catch (COMException e) { if (e.ErrorCode!=unchecked((int)0x80070002)) throw; }
+            item=Firewall.Find(rules,name);
             if(item!=null && (string)item.Grouping!=Tag) throw new InvalidOperationException("Unexpected rule owner: "+name);
             if(item!=null && ((int)item.Protocol!=protocol || !RdpPort.Number((string)item.LocalPorts) ||
                 (int)item.Direction!=1 || (int)item.Action!=0 || (int)item.Profiles!=Int32.MaxValue))
@@ -273,7 +271,7 @@ sealed class Guard {
             }
             if(addresses.Any(x=>String.IsNullOrEmpty(x)||Source(x)!=x)) throw new InvalidOperationException("Invalid source list");
             if(item==null) {
-                item=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FWRule",true));
+                item=Firewall.NewRule();
                 item.Name=name;
                 item.Grouping=Tag;
                 item.Description="Temporary IP blocks for repeated remote desktop authentication failures. Managed by RdpLoginGuard.";
@@ -293,13 +291,13 @@ sealed class Guard {
                 if(!Same((string)item.RemoteAddresses,addresses)) item.RemoteAddresses=String.Join(",",addresses);
                 if(!(bool)item.Enabled) item.Enabled=true;
             }
-        } finally { Free((object)item); }
+        } finally { Firewall.Free(item); }
     }
     static void Apply(string[] addresses) {
-        dynamic policy=null;
-        dynamic rules=null;
+        IGuardPolicy policy=null;
+        IGuardRules rules=null;
         try {
-            policy=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2",true));
+            policy=Firewall.Open();
             rules=policy.Rules;
             // A failure on one transport must not prevent cleanup on the other.
             Exception failure=null;
@@ -307,7 +305,7 @@ sealed class Guard {
                 try { Rule(rules,protocol,addresses); } catch(Exception e) { failure=e; }
             }
             if(failure!=null)throw failure;
-        } finally { Free((object)rules); Free((object)policy); }
+        } finally { Firewall.Free(rules); Firewall.Free(policy); }
     }
     // The event subscription wakes the reader immediately. A periodic read also covers missed notifications.
     void Subscribe(long now) {
@@ -384,6 +382,8 @@ sealed class Guard {
         Apply(list);
         WriteFile(Path.Combine(View,"active.tsv"),Compact(now,ips));
         if(malformed)WriteFile(Path.Combine(View,"state-warning.txt"),Stamp(now));
+        nextExpiry=long.MaxValue;
+        foreach(var h in ips.Values)if(h.Last>0 && h.Until>now && h.Until<nextExpiry)nextExpiry=h.Until;
         lastCheck=now;
         changed=false;
     }
@@ -420,7 +420,7 @@ sealed class Guard {
                 started=init;WriteFile(epochFile,started.ToString(CultureInfo.InvariantCulture));
             }
             ThreatFeed.Start();
-            Log("START\tRDP v1.3\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
+            Log("START\tRDP v1.3.1\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
             int failures=0;
             long lastHealth=0;
             while(true){
@@ -430,14 +430,18 @@ sealed class Guard {
                     Subscribe(before);
                     full=false;
                     var batch=ReadRecent(before);
-                    long now;
+                    long now=Now();
+                    // No event or pending expiration: keep polling, but defer adapter,
+                    // file and policy inspection until the next full reconciliation.
+                    if(batch.Count>0 || failures>0 || lastCheck==0 || now<lastCheck ||
+                       now>=nextExpiry || now-lastCheck>=15*Sec || WatcherFailed)
                     using(Transaction()){
                         RefreshLocal();
                         now=Now();
                         Load(now);
                         Expire(now);
                         foreach(var e in batch) if(e.Item1>=now-Window && e.Item1<=now)Failure(e.Item2,e.Item1);
-                        Reconcile(now,failures>0);
+                        Reconcile(now,failures>0 || now>=nextExpiry);
                     }
                     if(failures!=0 || now-lastHealth>=15*Sec || lastHealth>now || full){
                         Heartbeat(now,full?"capacity":PortHealth());

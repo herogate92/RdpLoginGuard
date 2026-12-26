@@ -2,7 +2,9 @@
 
 Windows 원격 데스크톱(RDP)에서 **같은 IP가 60초 안에 3회 인증에 실패하면** Windows 방화벽으로 해당 IP의 RDP 접속을 잠시 차단합니다. 차단 기간이 끝나면 자동으로 해제합니다. 관리자는 한글 화면에서 차단 사유와 남은 시간을 확인하고 잘못 차단된 주소를 직접 해제할 수 있습니다. 필요한 외부 IP만 골라 **영구 차단**할 수도 있습니다.
 
-**v1.3.0**은 Windows 수신 포트 자동 반영, IPsum 자동 수집, 파일과 붙여넣기, 지정 포트 및 전체 인바운드, 신뢰 IP, 5분 복구와 IP 조회를 지원합니다. 로그인 실패 감시는 RDP 전용입니다.
+**v1.3.1**은 Windows 수신 포트 자동 반영, IPsum 자동 수집, 파일과 붙여넣기, 지정 포트 및 전체 인바운드, 신뢰 IP, 5분 복구와 IP 조회를 지원합니다. 로그인 실패 감시는 RDP 전용입니다.
+
+v1.3.1에서는 변경이 없는 정책 파일을 매번 다시 해석하지 않습니다. 관리 화면은 방화벽 규칙을 묶어서 조회하고 최소화한 동안에는 자동 새로 고침을 쉽니다. 창을 복원하면 다시 조회합니다. 화면이 닫혀 있거나 최소화된 동안에도 감시와 차단 만료 처리는 계속됩니다.
 
 서버 한 대에서 실행합니다. 접속하는 PC에는 별도 프로그램을 설치할 필요가 없습니다.
 
@@ -11,7 +13,7 @@ Windows 원격 데스크톱(RDP)에서 **같은 IP가 60초 안에 3회 인증�
 ## Windows 설치
 
 1. **원격 데스크톱을 제공하는 PC**에서 [최신 릴리스](https://github.com/herogate92/RdpLoginGuard/releases/latest)를 엽니다. 아래 **Assets**에서 이름이 `RdpLoginGuard-Setup-`으로 시작하고 `-x64.exe`로 끝나는 설치 파일을 받으세요.
-2. 다운로드한 폴더에서 PowerShell로 `Get-FileHash .\RdpLoginGuard-Setup-1.3.0-x64.exe -Algorithm SHA256`을 실행합니다. 같은 버전의 `SHA256SUMS.txt`와 일치하는지 확인하세요. 현재 설치 파일에는 코드 서명이 없어 Windows에서 게시자 확인 경고가 표시될 수 있습니다. 파일 출처가 불분명하거나 해시가 다르면 실행하지 마세요.
+2. 다운로드한 폴더에서 PowerShell로 `Get-FileHash .\RdpLoginGuard-Setup-1.3.1-x64.exe -Algorithm SHA256`을 실행합니다. 같은 버전의 `SHA256SUMS.txt`와 일치하는지 확인하세요. 현재 설치 파일에는 코드 서명이 없어 Windows에서 게시자 확인 경고가 표시될 수 있습니다. 파일 출처가 불분명하거나 해시가 다르면 실행하지 마세요.
 3. 실행 후 관리자 권한을 승인하고 **자동 차단에서 제외할 내부망**을 확인합니다. 실제로 신뢰하는 사설 IPv4 `/24` 대역 하나를 선택하거나 직접 입력합니다. 가상 어댑터나 VPN이 있으면 후보가 여러 개일 수 있습니다.
 4. 원격 접속이 끊겨도 PC를 직접 관리할 수 있는지 확인한 후 **설치**를 누릅니다. 감시와 만료 정리 작업이 시작되면 설치 완료 안내가 나옵니다.
 5. 시작 메뉴에서 **RdpLoginGuard**를 열고 **동작 점검**을 확인합니다. IPsum 자동 수집은 설치 화면의 선택 항목이며 기본값은 꺼짐입니다. 설치를 승인한 관리자 계정으로 보는 것을 권장합니다. 다른 사용자는 상태 파일과 이벤트 로그 읽기 권한이 제한될 수 있습니다.
@@ -162,6 +164,7 @@ ip,memo,expires_at
 | [src/Guard.cs.in](src/Guard.cs.in) | IP 판정, 자동·영구 차단, 만료, 방화벽 규칙 관리 |
 | [src/Panel.cs.in](src/Panel.cs.in) · [src/Panel.xaml.in](src/Panel.xaml.in) | WPF 관리 화면과 표시 데이터 처리 |
 | [src/Profile.cs](src/Profile.cs) · [src/Input.cs](src/Input.cs) | 수신 포트, 정책 상태, 자동 복구, 파일 검증 |
+| [src/Firewall.cs](src/Firewall.cs) | Windows 방화벽 규칙 조회와 변경에 사용하는 COM 인터페이스 |
 | [src/ThreatFeed.cs](src/ThreatFeed.cs) · [src/FeedRules.cs](src/FeedRules.cs) | 목록 수집, 캐시와 방화벽 대조 |
 | [src/FeedPanel.cs](src/FeedPanel.cs) · [src/Dialogs.cs](src/Dialogs.cs) | 대시보드, 목록과 IP 조회 |
 | [tests/FeedTests.cs](tests/FeedTests.cs) · [tests/Preview.ps1](tests/Preview.ps1) | 목록과 모의 방화벽 테스트, 예시 화면 생성 |
