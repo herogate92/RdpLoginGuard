@@ -56,6 +56,7 @@ sealed class Guard {
     static string Stamp(long ticks) { return new DateTime(ticks,DateTimeKind.Utc).ToString("o",CultureInfo.InvariantCulture); }
     static long Now() { return DateTime.UtcNow.Ticks; }
 
+    static readonly TrustedLan Lan = TrustedLan.Load("@@NETWORK@@");
     // Parse a single address only. Never send raw text from the event log to the firewall.
     static string Source(string value) {
         IPAddress ip;
@@ -66,7 +67,7 @@ sealed class Guard {
         byte[] b = ip.GetAddressBytes();
         if (ip.AddressFamily==AddressFamily.InterNetwork) {
             if (b[0]==0 || b[0]==127 || b[0]>=224 ||
-                (b[0]==@@A@@ && b[1]==@@B@@ && b[2]==@@C@@) ||
+                Lan.Contains(b) ||
                 (b[0]==169 && b[1]==254)) return null;
         } else if (ip.AddressFamily==AddressFamily.InterNetworkV6) {
             if (ip.Equals(IPAddress.IPv6Any) || ip.IsIPv6Multicast || ip.IsIPv6LinkLocal ||
@@ -369,7 +370,7 @@ sealed class Guard {
             if(!File.Exists(epochFile)||!long.TryParse(File.ReadAllText(epochFile),out started)||started<=0||started>init) {
                 started=init;WriteFile(epochFile,started.ToString(CultureInfo.InvariantCulture));
             }
-            Log("START\tRDP 3389 v2\t3/60s\t1h,24h,7d\tLAN exempt @@LAN@@.0/24");
+            Log("START\tRDP 3389 v2\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
             int failures=0;
             long lastHealth=0;
             while(true){
@@ -408,7 +409,7 @@ sealed class Guard {
     static void Test() {
         var m=new Guard(); m.testing=true;
         long t=Now();
-        foreach(string s in new string[] { "@@LAN@@.1","@@LAN@@.6","@@LAN@@.254","127.0.0.1","::1","::ffff:@@LAN@@.4","fe80::22","0.0.0.0","::","*","1.2.3.4,5.6.7.8","1.2.3.4/0","bad",null }) {
+        foreach(string s in new string[] { Lan.Prefix+"1",Lan.Prefix+"6",Lan.Prefix+"254","127.0.0.1","::1","::ffff:"+Lan.Prefix+"4","fe80::22","0.0.0.0","::","*","1.2.3.4,5.6.7.8","1.2.3.4/0","bad",null }) {
             for(int i=0;i<10;i++) m.Failure(s,t+i*Sec);
         }
         Require(m.ips.Count==0,"local and invalid IPs");
@@ -464,9 +465,9 @@ sealed class Guard {
         var g=new Guard();g.testing=true;
         long t=Now();
         foreach(var i in Enumerable.Range(0,256)){
-            Require(Source("@@LAN@@."+i)==null && Source("::ffff:@@LAN@@."+i)==null,"LAN safety");
+            Require(Source(Lan.Prefix+i)==null && Source("::ffff:"+Lan.Prefix+i)==null,"LAN safety");
         }
-        Require(Source("@@LOW@@.254")!=null && Source("@@HIGH@@.1")!=null,"boundary");
+        Require(Source(Lan.Adjacent(-1)+"254")!=null && Source(Lan.Adjacent(1)+"1")!=null,"boundary");
         string a="198.51.100.2";
         Local.Add(a);
         Require(Source(a)==null && Source("::ffff:"+a)==null,"local NIC");
@@ -481,8 +482,8 @@ sealed class Guard {
         for(int i=0;i<3;i++)g.Failure(a,t+(2+i)*Sec);
         Require(g.Active(t+5*Sec).Single()==a,"new failure accepted after release");
         g.ips.Clear();
-        Require(!g.AddRow(row.Replace(a,"@@LAN@@.5"),t),"LAN injection");
-        Require(!g.AddRow(row.Replace(a,"::ffff:@@LAN@@.10"),t),"mapped LAN injection");
+        Require(!g.AddRow(row.Replace(a,Lan.Prefix+"5"),t),"LAN injection");
+        Require(!g.AddRow(row.Replace(a,"::ffff:"+Lan.Prefix+"10"),t),"mapped LAN injection");
         Require(!g.AddRow(row.Replace(a,"*"),t),"wildcard");
         Require(!g.AddRow(row.Replace(a,"1.2.3.4/0"),t),"subnet");
         Require(!g.AddRow(row.Replace(a,""),t),"empty");

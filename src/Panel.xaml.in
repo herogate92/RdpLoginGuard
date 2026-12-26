@@ -76,7 +76,7 @@
   </Border>
   <DockPanel Grid.Row="4" Margin="24,0">
    <TextBlock Name="Time" DockPanel.Dock="Right" Style="{StaticResource Caption}" FontSize="12" VerticalAlignment="Center"/>
-   <TextBlock Style="{StaticResource Caption}" FontSize="12" VerticalAlignment="Center" Text="자동 차단 제외    @@LAN@@.0/24  ·  이 PC 자체"/>
+   <TextBlock Style="{StaticResource Caption}" FontSize="12" VerticalAlignment="Center" Name="LanFooter"/>
   </DockPanel>
  </Grid>
 </Window>

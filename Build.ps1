@@ -1,13 +1,15 @@
 ﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory=$true)][string]$Lan,
-  [string]$ManualRule = 'RdpLoginGuard - manual addresses',
+  [Parameter(Mandatory=$true,ParameterSetName="Fixed")][string]$Lan,
+  [Parameter(Mandatory=$true,ParameterSetName="Setup")][switch]$Packaged,
+  [Parameter(ParameterSetName="Fixed")][string]$ManualRule = 'RdpLoginGuard - manual addresses',
   [string]$Output = (Join-Path $PSScriptRoot 'build'),
-  [switch]$Tests
+  [Parameter(ParameterSetName="Fixed")][switch]$Tests
 )
 # Local build only, without installation or system changes.
 $ErrorActionPreference='Stop'
+if ($PSCmdlet.ParameterSetName -eq "Fixed") {
 if ($Lan -notmatch '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.0/24$'){throw 'Specify a private IPv4 /24'}
 $a=[int]$Matches[1]
 $b=[int]$Matches[2]
@@ -18,8 +20,7 @@ if ($b -gt 255 -or $c -gt 255 -or "$a.$b.$c.0/24" -cne $Lan -or
 }
 if ($ManualRule -notmatch '\A[a-zA-Z0-9가-힣 .()_-]{1,150}\z') {throw 'Unexpected display name'}
 $prefix="$a.$b.$c"
-$lo=($c+255)%256
-$hi=($c+1)%256
+} else { $Lan = ""; $prefix = "" }
 $fx=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
 $csc=Join-Path $fx 'csc.exe'
 if (!(Test-Path -LiteralPath $csc)){throw 'Requires 64-bit Windows with .NET Framework 4.8'}
@@ -28,8 +29,7 @@ $Output=(Resolve-Path -LiteralPath $Output).Path
 if((Get-Item -LiteralPath $Output).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Use a local build folder'}
 function Expand-GuardSource([string]$file) {
     $s=[IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
-    $s=$s.Replace('@@LAN@@',$prefix).Replace('@@LOW@@',"$a.$b.$lo").Replace('@@HIGH@@',"$a.$b.$hi")
-    $s=$s.Replace('@@A@@',"$a").Replace('@@B@@',"$b").Replace('@@C@@',"$c").Replace('@@MANUAL@@',$ManualRule)
+    $s=$s.Replace('@@LAN@@',$prefix).Replace('@@NETWORK@@',$Lan).Replace('@@MANUAL@@',$ManualRule)
     if ($s -match '@@[A-Z]+@@'){throw "Unresolved placeholder in $file"}
     return $s
 }
@@ -37,7 +37,7 @@ function Save-Source([string]$file,[string]$contents) {
     [IO.File]::WriteAllText((Join-Path $Output $file),$contents,[Text.UTF8Encoding]::new($true))
 }
 function Invoke-GuardCompiler([string[]]$CompilerOptions) {
-    & $csc /nologo /optimize+ /platform:x64 /r:Microsoft.CSharp.dll @CompilerOptions
+    & $csc /nologo /optimize+ /platform:x64 /r:Microsoft.CSharp.dll @CompilerOptions (Join-Path $PSScriptRoot 'src\TrustedLan.cs')
     if($LASTEXITCODE -ne 0){throw 'C# compilation failed'}
 }
 Push-Location -LiteralPath $Output

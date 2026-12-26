@@ -14,3 +14,14 @@
 !/tests/Recovery.cs.in
 !/docs/
 !/docs/dashboard-demo.png
+!/src/TrustedLan.cs
+!/installer/
+!/installer/Setup.cs
+!/installer/WindowsHost.cs
+!/installer/Setup.manifest
+!/installer/Build-Setup.ps1
+!/tests/SetupTests.cs
+!/.github/
+!/.github/workflows/
+!/.github/workflows/windows.yml
+!/tests/Install-Windows.ps1
