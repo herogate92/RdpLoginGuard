@@ -12,3 +12,5 @@
 !/tests/
 !/tests/Verify.ps1
 !/tests/Recovery.cs.in
+!/docs/
+!/docs/dashboard-demo.png
