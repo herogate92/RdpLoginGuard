@@ -1,5 +1,4 @@
-﻿// RdpLoginGuard : local defensive RDP policy, .NET Framework 4.8. No network clients.
-// The only firewall edits are the two named inbound block rules for remote TCP/UDP 3389.
+﻿// RDP authentication monitoring and local Windows firewall enforcement.
 using System;
 using System.IO;
 using System.Linq;
@@ -25,7 +24,10 @@ sealed class Guard {
     const string Channel = "Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational";
     const string Condition = "System[Provider[@Name='Microsoft-Windows-RemoteDesktopServices-RdpCoreTS'] and (EventID=140)]";
     const string Filter = "*[" + Condition + "]";
-    const string Prefix = "RdpLoginGuard - inbound RDP 3389 - ";
+    const string Prefix=RdpPort.Tag;
+    static int port;
+    static HashSet<string> trusted=new HashSet<string>();
+    static bool policyFault;
     const string Tag = "RdpLoginGuard";
     const long Sec = TimeSpan.TicksPerSecond;
     const long Window = 60*Sec;
@@ -94,7 +96,7 @@ sealed class Guard {
     }
     void Failure(string value,long when) {
         string addr=Source(value);
-        if (addr==null) return;
+        if (addr==null || policyFault || trusted.Contains(addr)) return;
         History h;
         if(!ips.TryGetValue(addr,out h)) { h=new History(); ips.Add(addr,h); }
         if (when<=h.Until || when<=h.Last) return;
@@ -129,6 +131,9 @@ sealed class Guard {
 
 
     static void RefreshLocal() {
+        port=RdpPort.Resolve(Root,true);
+        try{trusted=ThreatFeed.Trusted();policyFault=false;}
+        catch(InvalidDataException){policyFault=true;}
         // Do not rely on DNS. Protect current addresses even after a local IP change.
         var found=new HashSet<string>();
         foreach (var n in NetworkInterface.GetAllNetworkInterfaces()) {
@@ -193,13 +198,14 @@ sealed class Guard {
     static long Ticket(History h) { return h.Level==4 ? -h.Last : h.Until; }
     static IEnumerable<string> ConnectedPeers() {
         foreach(var c in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()){
-            if(c.LocalEndPoint.Port!=3389 || c.State!=TcpState.Established) continue;
+            if(c.LocalEndPoint.Port!=port || c.State!=TcpState.Established) continue;
             IPAddress ip=c.RemoteEndPoint.Address;
             yield return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
         }
     }
     int Pin(string addr,long now,IEnumerable<string> peers) {
         if(String.IsNullOrEmpty(addr) || Source(addr)!=addr || !TrustedLan.PermanentCandidate(addr)) return 4;
+        if(policyFault || trusted.Contains(addr))return 4;
         if(peers.Contains(addr))return 7;
         History existing;
         if(ips.TryGetValue(addr,out existing) && existing.Level==4)return 6;
@@ -232,7 +238,8 @@ sealed class Guard {
     }
 
     string[] Active(long now) {
-        return ips.Where(p=>p.Value.Until>now && p.Value.Last>0 && Source(p.Key)==p.Key).Select(p=>p.Key).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+        if(policyFault)return new string[0];
+        return ips.Where(p=>p.Value.Until>now && p.Value.Last>0 && !trusted.Contains(p.Key) && Source(p.Key)==p.Key).Select(p=>p.Key).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
     }
     static void Free(object o) { if(o!=null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); }
     static bool Same(string raw,string[] expected) {
@@ -257,7 +264,7 @@ sealed class Guard {
             catch (FileNotFoundException) { }
             catch (COMException e) { if (e.ErrorCode!=unchecked((int)0x80070002)) throw; }
             if(item!=null && (string)item.Grouping!=Tag) throw new InvalidOperationException("Unexpected rule owner: "+name);
-            if(item!=null && ((int)item.Protocol!=protocol || (string)item.LocalPorts!="3389" ||
+            if(item!=null && ((int)item.Protocol!=protocol || !RdpPort.Number((string)item.LocalPorts) ||
                 (int)item.Direction!=1 || (int)item.Action!=0 || (int)item.Profiles!=Int32.MaxValue))
                 throw new InvalidOperationException("Conflicting rule scope: "+name);
             if(addresses.Length==0) {
@@ -271,7 +278,7 @@ sealed class Guard {
                 item.Grouping=Tag;
                 item.Description="Temporary IP blocks for repeated remote desktop authentication failures. Managed by RdpLoginGuard.";
                 item.Protocol=protocol;
-                item.LocalPorts="3389";
+                item.LocalPorts=RdpPort.Value(port);
                 item.RemoteAddresses=String.Join(",",addresses);
                 item.Direction=1;
                 item.Profiles=Int32.MaxValue;
@@ -279,9 +286,10 @@ sealed class Guard {
                 item.Enabled=true;
                 rules.Add(item);
             } else {
-                if((int)item.Protocol!=protocol || (string)item.LocalPorts!="3389" ||
+                if((int)item.Protocol!=protocol || !RdpPort.Number((string)item.LocalPorts) ||
                     (int)item.Direction!=1 || (int)item.Action!=0 || (int)item.Profiles!=Int32.MaxValue)
                     throw new InvalidOperationException("Rule edited externally: "+name);
+                if((string)item.LocalPorts!=RdpPort.Value(port))item.LocalPorts=RdpPort.Value(port);
                 if(!Same((string)item.RemoteAddresses,addresses)) item.RemoteAddresses=String.Join(",",addresses);
                 if(!(bool)item.Enabled) item.Enabled=true;
             }
@@ -356,8 +364,9 @@ sealed class Guard {
     static string Compact(long now,IEnumerable<KeyValuePair<string,History>> entries) {
         var b=new StringBuilder();
         b.AppendLine(now.ToString(CultureInfo.InvariantCulture));
+        if(policyFault)return b.ToString();
         foreach(var p in entries.OrderBy(x=>x.Value.Until)){
-            if(p.Value.Until>now && p.Value.Last>0)
+            if(p.Value.Until>now && p.Value.Last>0 && !trusted.Contains(p.Key))
                 b.AppendLine(p.Key+"\t"+p.Value.Level+"\t"+Ticket(p.Value));
         }
         return b.ToString();
@@ -378,20 +387,20 @@ sealed class Guard {
         lastCheck=now;
         changed=false;
     }
-    int Maintenance(bool release,string ip,long expected) {
-        RefreshLocal();
+    int Maintenance(bool release,string ip,long expected,bool scheduled=true) {
         using(Transaction()){
+            RefreshLocal();
             long now=Now();
             Load(now);
             if(release && !Release(ip,expected,now))return 6;
             Reconcile(now,true);
-            if(!release)WriteFile(Path.Combine(View,"cleanup.txt"),Stamp(now));
+            if(!release && scheduled)WriteFile(Path.Combine(View,"cleanup.txt"),Stamp(now));
         }
         return 0;
     }
     static string PortHealth() {
-        object key=Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp","PortNumber",0);
-        if(Convert.ToInt32(key)!=3389)return "port";
+        if(policyFault)return "policy";
+        if(RdpPort.Configured()!=port)return "port";
         using (var c=new EventLogConfiguration(Channel)) if(!c.IsEnabled)return "disabled";
         return "ok";
     }
@@ -410,7 +419,8 @@ sealed class Guard {
             if(!File.Exists(epochFile)||!long.TryParse(File.ReadAllText(epochFile),out started)||started<=0||started>init) {
                 started=init;WriteFile(epochFile,started.ToString(CultureInfo.InvariantCulture));
             }
-            Log("START\tRDP 3389 v2\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
+            ThreatFeed.Start();
+            Log("START\tRDP v1.3\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
             int failures=0;
             long lastHealth=0;
             while(true){
@@ -420,9 +430,9 @@ sealed class Guard {
                     Subscribe(before);
                     full=false;
                     var batch=ReadRecent(before);
-                    RefreshLocal();
                     long now;
                     using(Transaction()){
+                        RefreshLocal();
                         now=Now();
                         Load(now);
                         Expire(now);
@@ -548,6 +558,12 @@ sealed class Guard {
             if(args.Length==1 && args[0]=="--self-test"){Test();SafetyTests();return 0;}
             if(args.Length==1 && args[0]=="--replay"){Replay();return 0;}
             if(!String.Equals(Root.TrimEnd('\\'),@"C:\Program Files\RdpLoginGuard",StringComparison.OrdinalIgnoreCase))return 8;
+            if(args.Length>0 && args[0].StartsWith("--feed-",StringComparison.Ordinal)){
+                if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))return 3;
+                int result=ThreatFeed.Configure(args);
+                if(result==0 && args[0]!="--feed-refresh")new Guard().Maintenance(false,null,0,false);
+                return result;
+            }
             if(args.Length==2 && args[0]=="--permanent"){
                 if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))return 3;
                 return new Guard().MakePermanent(args[1]);
@@ -560,7 +576,10 @@ sealed class Guard {
             }
             if(args.Length!=1 || !WindowsIdentity.GetCurrent().IsSystem) return 3;
             if(args[0]=="--monitor")return new Guard().Run();
-            if(args[0]=="--expire")return new Guard().Maintenance(false,null,0);
+            if(args[0]=="--expire"){
+                try{return new Guard().Maintenance(false,null,0);}
+                finally{ThreatFeed.Sweep();}
+            }
             return 2;
         } catch(Exception ex) {
             if(WindowsIdentity.GetCurrent().IsSystem) new Guard().Log("STOP_ERROR\t"+ex.Message);

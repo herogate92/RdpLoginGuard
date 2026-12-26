@@ -25,3 +25,11 @@
 !/.github/workflows/
 !/.github/workflows/windows.yml
 !/tests/Install-Windows.ps1
+!/src/FeedRules.cs
+!/src/ThreatFeed.cs
+!/src/FeedPanel.cs
+!/tests/FeedTests.cs
+!/src/Profile.cs
+!/src/Input.cs
+!/src/Dialogs.cs
+!/tests/Preview.ps1

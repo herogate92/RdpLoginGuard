@@ -13,15 +13,16 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("RdpLoginGuard Setup")]
 [assembly: AssemblyProduct("RdpLoginGuard")]
 [assembly: AssemblyCompany("RdpLoginGuard contributors")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 internal sealed class Setup : Form {
     const string Title = "RdpLoginGuard";
     static readonly Color Ink = Color.FromArgb(20, 41, 64);
     static readonly Color Accent = Color.FromArgb(0, 108, 92);
     readonly ComboBox lan = new ComboBox();
-    readonly CheckBox confirm = new CheckBox();
+    readonly CheckBox confirm = new CheckBox { Name="Confirm" };
+    readonly CheckBox useFeed = new CheckBox { Name="UseFeed" };
     readonly Button ok = new Button(), cancel = new Button();
     readonly bool removing;
     readonly Label status;
@@ -79,14 +80,18 @@ internal sealed class Setup : Form {
             lan.TextChanged += delegate { confirm.Checked = false; };
             Controls.Add(lan);
             Line("목록에서 선택하거나 사설 IPv4 대역을 입력하세요.   예) 10.77.42.0/24",252,28,14,false,Color.SlateGray);
-            Line("이 PC에 감시와 만료 정리 작업을 등록합니다. 기본 RDP 포트 3389만\n보호하며 계정 잠금 정책과 공유기 설정은 변경하지 않습니다.",296,54,15,false,Ink);
+            Line("로그인 감시와 만료 정리를 등록합니다. 계정 정책과 공유기 설정은 유지됩니다.",282,27,14,false,Ink);
+            useFeed.Text="IPsum 선제 차단 사용  ·  GitHub에서 IPv4 목록 자동 갱신 (RDP 전용)";
+            useFeed.Bounds=new Rectangle(35,313,550,32);
+            useFeed.CheckedChanged+=delegate {confirm.Checked=false;};
+            Controls.Add(useFeed);
             confirm.Text = "내부망을 확인했고 접속이 끊겨도 PC를 직접 관리할 수 있습니다.";
         } else {
             Line("제거하기 전에 RdpLoginGuard 관리 화면을 닫아 주세요.",110,52,16,false,Ink);
             Line("제거할 항목",174,28,16,true,Ink);
-            Line("•  로그인 감시와 만료 정리 작업\n•  이 프로그램이 만든 자동·영구 차단 규칙\n•  프로그램 파일, 내부망 설정, 차단 이력과 시작 메뉴 바로 가기",211,82,15,false,Ink);
+            Line("•  로그인 감시와 만료 정리 작업\n•  이 프로그램이 만든 자동·영구·선제 차단 규칙\n•  프로그램 파일, 내부망 설정, 차단 이력과 시작 메뉴 바로 가기",211,82,15,false,Ink);
             Line("수동 차단 규칙과 Windows 이벤트 로그는 유지됩니다.\n일부 파일은 PC를 다시 시작할 때 삭제됩니다.",296,54,15,false,Ink);
-            confirm.Text = "자동·영구 차단이 해제되고 프로그램의 로컬 기록이 삭제됨을 이해했습니다.";
+            confirm.Text = "자동·영구·선제 차단이 해제되고 프로그램의 로컬 기록이 삭제됨을 이해했습니다.";
         }
         confirm.Bounds = new Rectangle(35,349,550,32);
         confirm.CheckedChanged += delegate { ok.Enabled = confirm.Checked; };
@@ -109,6 +114,8 @@ internal sealed class Setup : Form {
 
     async void Run(object sender, EventArgs args) {
         if (busy || !confirm.Checked) return;
+        bool feed=useFeed.Checked;
+        useFeed.Enabled=false;
         busy = true; ok.Enabled = cancel.Enabled = lan.Enabled = confirm.Enabled = false;
         status.Text = removing ? "등록된 항목을 정리하고 있습니다…" : "설치와 작동 상태를 확인하고 있습니다…";
         try {
@@ -116,7 +123,7 @@ internal sealed class Setup : Form {
             bool reboot = await Task.Run(() => {
                 var host = new WindowsHost();
                 if (removing) return host.Uninstall();
-                host.Install(network);
+                host.Install(network,feed);
                 return false;
             });
             string message = removing
@@ -131,7 +138,7 @@ internal sealed class Setup : Form {
         } finally {
             busy = false; status.Text = "";
             if (result == 0) Close();
-            else { cancel.Enabled = lan.Enabled = confirm.Enabled = true; confirm.Checked = false; }
+            else { useFeed.Enabled = cancel.Enabled = lan.Enabled = confirm.Enabled = true; confirm.Checked = false; }
         }
     }
     [STAThread] static int Main(string[] args) {

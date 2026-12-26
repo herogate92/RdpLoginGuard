@@ -9,6 +9,8 @@ $new=Join-Path $Output ('check-'+[Guid]::NewGuid().ToString('N'))
 if($LASTEXITCODE -ne 0){throw 'Policy test failed'}
 & (Join-Path $new 'RecoveryTests.exe')
 if($LASTEXITCODE -ne 0){throw 'Recovery test failed'}
+& (Join-Path $new 'FeedTests.exe')
+if ($LASTEXITCODE -ne 0){throw 'Feed tests failed'}
 foreach ($invalid in '0.0.0.0/0','10.77.42.0/16','10.77.999.0/24','192.0.2.0/24','10.77.42.2/24'){
     $rejected=$false
     try { & (Join-Path $root 'Build.ps1') -Lan $invalid -Output $new }

@@ -14,7 +14,7 @@ using System.Threading;
 using Microsoft.Win32;
 
 internal sealed class WindowsHost {
-    internal const string Version = "1.0.0";
+    internal const string Version = "1.3.0";
     internal const string Root = @"C:\Program Files\RdpLoginGuard";
     const string Product = "RdpLoginGuard";
     const string Monitor = Product, Expiry = Product + "Expiry";
@@ -22,7 +22,7 @@ internal sealed class WindowsHost {
     const string Panel = "RdpGuardPanel.exe", Remove = "Uninstall.exe";
     const string RegPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Product;
     const string Channel = "Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational";
-    const string Rule = Product + " - inbound RDP 3389 - ";
+    const string Rule = RdpPort.Tag;
     const string AdminAcl = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     const string SharedAcl = AdminAcl+"(A;OICI;0x1200a9;;;BU)";
     const string UninstallLine = "\""+Root+"\\"+Remove+"\" --uninstall";
@@ -34,7 +34,7 @@ internal sealed class WindowsHost {
         "enabled-utc.txt", "running.lock", "status.txt", "update.lock"
     };
     static readonly string[] ViewFiles = {
-        "active.tsv", "health.txt", "cleanup.txt", "state-warning.txt", "history.tsv"
+        "rdp.port", "active.tsv", "health.txt", "cleanup.txt", "state-warning.txt", "history.tsv"
     };
     readonly dynamic service, folder, firewall;
     internal WindowsHost() {
@@ -61,7 +61,7 @@ internal sealed class WindowsHost {
     }
     static bool IsOwnedRule(dynamic item, int protocol) {
         return (string)item.Grouping == Product && (int)item.Protocol == protocol &&
-            (string)item.LocalPorts == "3389" && (int)item.Action == 0 &&
+            RdpPort.Number((string)item.LocalPorts) && (int)item.Action == 0 &&
             (int)item.Direction == 1 && (int)item.Profiles == Int32.MaxValue;
     }
     void CheckRules(bool installing, bool delete) {
@@ -72,6 +72,13 @@ internal sealed class WindowsHost {
             if (item == null) continue;
             if (installing || !IsOwnedRule(item,protocol)) Conflict(name);
             if (delete) rules.Remove(name);
+        }
+        for(int i=0;i<FeedRules.Slots;i++)foreach(int proto in FeedRules.Protocols){
+            string name=FeedRules.Name(proto,i);
+            dynamic item=Lookup(()=>rules.Item(name));
+            if(item==null)continue;
+            if(installing || !FeedRules.Owned(item,proto,i))Conflict(name);
+            if(delete)rules.Remove(name);
         }
     }
     static string TaskPath(string name) { return At(name == Monitor ? Guard : Cleaner); }
@@ -91,9 +98,7 @@ internal sealed class WindowsHost {
         Require(Convert.ToInt32(Registry.GetValue(
             @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full","Release",0)) >= 528040,
             ".NET Framework 4.8 이상이 필요합니다.");
-        Require(Convert.ToInt32(Registry.GetValue(
-            @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp",
-            "PortNumber",0)) == 3389, "기본 RDP 포트 3389만 지원합니다. 포트를 변경하지 않았습니다.");
+        RdpPort.Configured();
         using (var log = new EventLogConfiguration(Channel))
             Require(log.IsEnabled,"RdpCoreTS/Operational 이벤트 로그가 꺼져 있습니다.");
         int active = firewall.CurrentProfileTypes;
@@ -157,7 +162,7 @@ internal sealed class WindowsHost {
         for (int i=0;i<100;i++) {
             Thread.Sleep(250);
             string health = At(@"View\health.txt");
-            if (File.Exists(At(@"View\cleanup.txt")) && File.Exists(health) &&
+            if (File.Exists(At(@"View\cleanup.txt")) && File.Exists(At(Path.Combine("View",FeedRules.ViewFile))) && File.Exists(health) &&
                 File.ReadAllLines(health).Contains("Health=ok") && (int)folder.GetTask(Monitor).State == 4)
                 return;
         }
@@ -244,8 +249,8 @@ internal sealed class WindowsHost {
     }
     static bool RemoveFiles(bool entry) {
         VerifyDirectories();
-        RemoveData("Data",DataFiles);
-        RemoveData("View",ViewFiles);
+        RemoveData("Data",DataFiles.Concat(FeedRules.DataFiles).ToArray());
+        RemoveData("View",ViewFiles.Concat(new[]{FeedRules.ViewFile}).ToArray());
         foreach (string name in new[]{Panel,Guard,Cleaner,TrustedLan.FileName}) File.Delete(At(name));
         bool reboot = Same(Assembly.GetExecutingAssembly().Location,At(Remove));
         if (reboot) {
@@ -258,7 +263,7 @@ internal sealed class WindowsHost {
         if (entry) Registry.LocalMachine.DeleteSubKey(RegPath,false);
         return reboot;
     }
-    internal void Install(TrustedLan network) {
+    internal void Install(TrustedLan network,bool feed) {
         CheckWindows();
         int created = 0;
         bool started = false, entry = false;
@@ -269,6 +274,7 @@ internal sealed class WindowsHost {
         catch { Directory.Delete(temp); throw; }
         try {
             WriteFiles(network);
+            if(feed)WriteStream(At(Path.Combine("Data",FeedRules.Flag)),new MemoryStream(Encoding.UTF8.GetBytes(new PolicyState{Current=new Profile{Source="rdp"}}.Encode())));
             foreach (string name in Tasks) { AddTask(name); created++; }
             started = true;
             StartAndCheck();

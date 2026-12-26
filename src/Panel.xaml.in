@@ -1,5 +1,5 @@
 ﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-  Title="원격 접속 관리 | RDP Guard" Width="922" Height="688" MinWidth="760" MinHeight="564"
+  Title="RdpLoginGuard   /   보안 관리" Width="1130" Height="765" MinWidth="940" MinHeight="625"
   WindowStartupLocation="CenterScreen" Background="#F3F6FA" FontFamily="Segoe UI, Malgun Gothic" FontSize="14" Foreground="#192D46" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
   <Style x:Key="Btn" TargetType="Button">
@@ -14,11 +14,11 @@
    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="Tab" TargetType="RadioButton">
-   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#65768A"/><Setter Property="Margin" Value="0,0,22,0"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#BBCEE3"/><Setter Property="Margin" Value="0,2"/><Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-    <Border BorderBrush="Transparent" BorderThickness="0,0,0,3" Background="Transparent" Padding="1,15,1,13" x:Name="TabBorder"><ContentPresenter/></Border>
-    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#2865C4"/></Trigger>
-     <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="#185AB9"/><Setter TargetName="TabBorder" Property="BorderBrush" Value="#2666CD"/></Trigger>
+    <Border Background="Transparent" Padding="14,11" x:Name="TabBorder" CornerRadius="7"><ContentPresenter/></Border>
+    <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabBorder" Property="Background" Value="#243E57"/></Trigger>
+     <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="White"/><Setter TargetName="TabBorder" Property="Background" Value="#2357AE"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
@@ -31,53 +31,73 @@
   </Style>
   <Style TargetType="DataGridColumnHeader"><Setter Property="Foreground" Value="#566A83"/><Setter Property="Background" Value="#F1F5FA"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="13,8,3,8"/><Setter Property="BorderThickness" Value="0"/></Style>
  </Window.Resources>
- <Grid><Grid.RowDefinitions><RowDefinition Height="82"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="38"/></Grid.RowDefinitions>
-  <Border Grid.Row="0" Background="#142B45" Padding="24,0">
-   <DockPanel LastChildFill="True">
-    <Border DockPanel.Dock="Left" VerticalAlignment="Center" Background="#274664" Width="43" Height="43" CornerRadius="11" Margin="0,0,14,0">
-     <Viewbox Width="24" Height="27"><Canvas Width="24" Height="27"><Path Data="M12,1 L22,5 L22,12 Q21,21 12,26 Q3,21 2,12 L2,5Z" Stroke="#86DFC8" StrokeThickness="2" StrokeLineJoin="Round"/><Path Data="M7,13 L10,16 L17,9" Stroke="White" StrokeThickness="2.2" StrokeLineJoin="Round"/></Canvas></Viewbox>
-    </Border>
-    <Button Name="Reload" Style="{StaticResource Btn}" DockPanel.Dock="Right" VerticalAlignment="Center" Content="새로 고침" ToolTip="F5  ·  10초마다 자동으로 갱신됩니다."/>
-    <Border Name="Chip" DockPanel.Dock="Right" VerticalAlignment="Center" Background="#2D4964" Padding="12,6" CornerRadius="15" Margin="10,0,16,0"><StackPanel Orientation="Horizontal"><Ellipse Name="Dot" Width="8" Height="8" Fill="#9DC6ED" Margin="0,0,7,0"/><TextBlock Name="Health" Foreground="White" Text="확인 중" FontSize="13" FontWeight="SemiBold"/></StackPanel></Border>
-    <StackPanel VerticalAlignment="Center"><TextBlock Foreground="White" FontSize="21" FontWeight="SemiBold">원격 접속 관리</TextBlock><TextBlock Margin="0,3,0,0" Foreground="#A9C5DF" FontSize="12">RDP Guard    /    이 PC    ·    TCP 및 UDP 3389</TextBlock></StackPanel>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="188"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <Border Background="#10263D" Padding="12,22,12,16">
+   <DockPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="13,0"><TextBlock Text="RdpLoginGuard   1.3" FontSize="12" Foreground="#A9BDD4"/><TextBlock Name="LanFooter" TextWrapping="Wrap" Margin="0,5,0,0" FontSize="11" Foreground="#8BABCA"/></StackPanel>
+    <StackPanel>
+     <StackPanel Orientation="Horizontal" Margin="12,2,0,20">
+      <Viewbox Width="25" Height="29"><Canvas Width="24" Height="27"><Path Data="M12,1 L22,5 L22,12 Q21,21 12,26 Q3,21 2,12 L2,5Z" Fill="#174D62" Stroke="#5DE4C8" StrokeThickness="2"/><Path Data="M7,13 L10,16 L17,9" Stroke="White" StrokeThickness="2.2"/></Canvas></Viewbox>
+      <TextBlock Foreground="White" Text="RDP Guard" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0"/>
+     </StackPanel>
+     <RadioButton Name="Home" GroupName="nav" Style="{StaticResource Tab}" IsChecked="True"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE80F;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="대시보드"/></StackPanel></RadioButton>
+     <TextBlock Text="원격 데스크톱" FontSize="12" Foreground="#91ACC7" Margin="14,19,0,7"/>
+     <RadioButton Name="Recent" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE9D9;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="로그인 실패"/></StackPanel></RadioButton>
+     <RadioButton Name="Blocked" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE72E;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="RDP 차단"/></StackPanel></RadioButton>
+     <RadioButton Name="History" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE81C;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="차단 이력"/></StackPanel></RadioButton>
+     <TextBlock Text="IP 관리" FontSize="12" Foreground="#91ACC7" Margin="14,19,0,7"/>
+     <RadioButton Name="Proactive" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE774;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="외부 목록"/></StackPanel></RadioButton>
+     <RadioButton Name="Imported" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE8B7;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="직접 등록"/></StackPanel></RadioButton>
+     <RadioButton Name="Trusted" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE73E;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="신뢰 IP"/></StackPanel></RadioButton>
+     <TextBlock Text="시스템" FontSize="12" Foreground="#91ACC7" Margin="14,19,0,7"/>
+     <RadioButton Name="Checks" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE9D5;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="동작 점검"/></StackPanel></RadioButton>
+    </StackPanel>
    </DockPanel>
   </Border>
-  <Border Name="Alert" Grid.Row="1" Background="#FFF1D7" Visibility="Collapsed" Padding="24,9"><TextBlock Name="AlertMsg" Foreground="#834B02" TextWrapping="Wrap" FontSize="13"/></Border>
-  <Grid Grid.Row="2" Margin="22,17,22,14">
-   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-   <Border Style="{StaticResource Tile}" Margin="0,0,6,0"><StackPanel>
-    <TextBlock Style="{StaticResource Caption}" Text="자동 차단  ·  영구 차단"/><TextBlock Style="{StaticResource Metric}" Name="Auto" Foreground="#135BBA" Text="—"/><TextBlock Style="{StaticResource Caption}" Text="자동 기준  ·  60초 안에 3회 실패"/>
-   </StackPanel></Border>
-   <Border Grid.Column="1" Style="{StaticResource Tile}" Margin="6,0,6,0"><StackPanel>
-    <TextBlock Style="{StaticResource Caption}" Text="최근 1시간 로그인 실패"/><TextBlock Style="{StaticResource Metric}" Name="Failures" Text="—"/><TextBlock Style="{StaticResource Caption}" Name="Sources" Text="Windows 기록 기준"/>
-   </StackPanel></Border>
-   <Border Grid.Column="2" Style="{StaticResource Tile}" Margin="6,0,0,0"><StackPanel>
-    <TextBlock Style="{StaticResource Caption}" Text="계정 잠금 정책"/><TextBlock Style="{StaticResource Metric}" Name="Policy" Text="—"/><TextBlock Style="{StaticResource Caption}" Name="PolicyNote" Text="내부망에도 적용"/>
-   </StackPanel></Border>
-  </Grid>
-  <Border Grid.Row="3" Style="{StaticResource Tile}" Margin="22,0" Padding="18,0,18,14">
-   <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <Border BorderThickness="0,0,0,1" BorderBrush="#E1E8F0"><StackPanel Orientation="Horizontal">
-     <RadioButton Name="Blocked" Style="{StaticResource Tab}" Content="차단 목록" IsChecked="True"/>
-     <RadioButton Name="Recent" Style="{StaticResource Tab}" Content="최근 로그인 실패"/>
-     <RadioButton Name="History" Style="{StaticResource Tab}" Content="차단 이력"/>
-     <RadioButton Name="Checks" Style="{StaticResource Tab}" Content="동작 점검"/>
-    </StackPanel></Border>
-    <TextBlock Grid.Row="1" Style="{StaticResource Caption}" Name="Help" TextWrapping="Wrap" Margin="1,11,1,12"/>
-    <Grid Grid.Row="2">
-     <DataGrid Name="Table" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True" CanUserReorderColumns="False" CanUserResizeRows="False" CanUserSortColumns="False" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EBF0F6" SelectionMode="Single" SelectionUnit="FullRow" BorderThickness="0" Background="White" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" FontSize="13"/>
-     <TextBlock Name="Empty" IsHitTestVisible="False" Foreground="#62778E" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,28,0,0"/>
-    </Grid>
-    <DockPanel Grid.Row="3" Margin="0,11,0,0">
-     <Button Name="Release" DockPanel.Dock="Right" Style="{StaticResource Btn}" Background="#215AA6" Foreground="White" Padding="15,8" Content="선택한 IP 해제" IsEnabled="False"/>
-     <Button Name="Permanent" DockPanel.Dock="Right" Style="{StaticResource Btn}" Background="#FFE9E5" Foreground="#A43824" Padding="15,8" Margin="0,0,9,0" Content="IP 영구 차단" IsEnabled="False"/>
-     <TextBlock Name="Note" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
-    </DockPanel>
+  <Grid Grid.Column="1" Margin="22,16,22,12">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <DockPanel Margin="0,0,0,14">
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+     <Border Name="Chip" Background="#255771" Padding="12,7" CornerRadius="15" Margin="0,0,8,0"><StackPanel Orientation="Horizontal"><Ellipse Name="Dot" Width="8" Height="8" Fill="#9DC6ED" Margin="0,0,7,0"/><TextBlock Name="Health" Foreground="White" Text="확인 중" FontSize="13" FontWeight="SemiBold"/></StackPanel></Border>
+     <Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Lookup" Content="IP 조회" /><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Reload" Content="새로 고침" />
+    </StackPanel>
+    <StackPanel><TextBlock Name="PageTitle" FontSize="23" FontWeight="Bold"/><TextBlock Name="PortLabel" Style="{StaticResource Caption}" Margin="0,3,0,0"/></StackPanel>
+   </DockPanel>
+   <Border Name="Alert" Grid.Row="1" Background="#FFECCF" CornerRadius="7" Visibility="Collapsed" Padding="13,8" Margin="0,0,0,10"><TextBlock Name="AlertMsg" Foreground="#834B02" TextWrapping="Wrap" FontSize="13"/></Border>
+   <Border Grid.Row="2" Name="Pending" Visibility="Collapsed" Margin="0,0,0,10" Padding="10,5" Background="#FFE2D9" CornerRadius="7"><DockPanel><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Undo" Content="되돌리기" /><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Keep" Content="변경 유지" Background="#205BC6" Foreground="White"/></StackPanel><TextBlock Name="Rollback" Foreground="#8A331A" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel></Border>
+   <Grid Grid.Row="3" Margin="0,0,0,13" Name="Cards">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Style="{StaticResource Tile}" Grid.Column="0" Margin="0,0,6,0"><StackPanel><TextBlock Style="{StaticResource Caption}" Text="RDP 자동  ·  영구 차단"/><TextBlock Name="Auto" Foreground="#235CBD" Style="{StaticResource Metric}" Text="—"/><TextBlock Style="{StaticResource Caption}" Name="PolicyNote" Text="—" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+    <Border Style="{StaticResource Tile}" Grid.Column="1" Margin="6,0,6,0"><StackPanel><TextBlock Style="{StaticResource Caption}" Text="최근 1시간 로그인 실패"/><TextBlock Name="Failures" Foreground="#B9552B" Style="{StaticResource Metric}" Text="—"/><TextBlock Style="{StaticResource Caption}" Name="Sources" Text="—" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+    <Border Style="{StaticResource Tile}" Grid.Column="2" Margin="6,0,0,0"><StackPanel><TextBlock Style="{StaticResource Caption}" Text="목록 차단 대상 IP"/><TextBlock Name="ListCount" Foreground="#087768" Style="{StaticResource Metric}" Text="—"/><TextBlock Style="{StaticResource Caption}" Name="FeedSummary" Text="—" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
    </Grid>
-  </Border>
-  <DockPanel Grid.Row="4" Margin="24,0">
-   <TextBlock Name="Time" DockPanel.Dock="Right" Style="{StaticResource Caption}" FontSize="12" VerticalAlignment="Center"/>
-   <TextBlock Style="{StaticResource Caption}" FontSize="12" VerticalAlignment="Center" Name="LanFooter"/>
-  </DockPanel>
+   <Border Name="Chart" Grid.Row="4" Style="{StaticResource Tile}" Margin="0,0,0,13" Padding="18,12"><StackPanel>
+    <DockPanel><TextBlock Name="ChartTotal" DockPanel.Dock="Right" Style="{StaticResource Caption}"/><TextBlock Text="시간별 로그인 실패" FontSize="14" FontWeight="SemiBold"/></DockPanel>
+    <UniformGrid Rows="1" Columns="24" Name="Bars" Margin="0,8,0,5"/>
+    <DockPanel><TextBlock DockPanel.Dock="Right" Style="{StaticResource Caption}" Text="현재"/><TextBlock DockPanel.Dock="Left" Style="{StaticResource Caption}" Text="23시간 전"/><TextBlock HorizontalAlignment="Center" Style="{StaticResource Caption}" Text="12시간 전"/></DockPanel>
+   </StackPanel></Border>
+   <Border Grid.Row="5" Style="{StaticResource Tile}" Padding="15,12">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><TextBlock VerticalAlignment="Center" Style="{StaticResource Caption}" Text="검색" Margin="0,0,8,0"/><TextBox Name="Search" Padding="8,6" Width="167" MaxLength="64" VerticalContentAlignment="Center" BorderBrush="#CBD6E4" ToolTip="IP, 유형 또는 이름 검색"/></StackPanel>
+      <TextBlock Name="Heading" VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+     </DockPanel>
+     <TextBlock Grid.Row="1" Style="{StaticResource Caption}" Name="Help" TextWrapping="Wrap" Margin="0,7,0,11"/>
+     <Grid Grid.Row="2">
+       <DataGrid Name="Table" HeadersVisibility="Column" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False" IsReadOnly="True" CanUserReorderColumns="False" CanUserResizeRows="False" CanUserSortColumns="False" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EBF0F6" SelectionMode="Single" SelectionUnit="FullRow" BorderThickness="0" Background="White" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" FontSize="13"/>
+       <TextBlock Name="Empty" IsHitTestVisible="False" Foreground="#62778E" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,28,0,0"/>
+     </Grid>
+     <WrapPanel Name="ActionBar" Grid.Row="3" Margin="-4,8,0,0">
+      <Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Permanent" Content="IP 영구 차단" Background="#205BC6" Foreground="White"/><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Release" Content="선택한 IP 해제" />
+      <Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Configure" Content="수집 및 차단 설정" Background="#205BC6" Foreground="White"/><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="FeedUpdate" Content="지금 갱신" /><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="FeedOff" Content="수집 끄기" />
+      <Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Import" Content="파일 · 붙여넣기" Background="#205BC6" Foreground="White"/><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="DeleteBatch" Content="선택 묶음 삭제" />
+      <Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="AddTrust" Content="신뢰 IP 추가" Background="#205BC6" Foreground="White"/><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="RemoveTrust" Content="신뢰 해제" /><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Export" Content="목록 저장" />
+     </WrapPanel>
+     <TextBlock Grid.Row="4" Name="Note" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+    </Grid>
+   </Border>
+   <DockPanel Grid.Row="6" Margin="1,10,1,0"><TextBlock Name="Time" DockPanel.Dock="Right" Style="{StaticResource Caption}" FontSize="12"/><TextBlock Name="Policy" Style="{StaticResource Caption}" FontSize="12"/></DockPanel>
+  </Grid>
  </Grid>
 </Window>

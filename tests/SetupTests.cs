@@ -35,7 +35,8 @@ internal static class SetupTests {
             using (var form = new Setup(uninstall,new[]{"10.77.42.0/24"}))
             using (var image = new Bitmap(form.ClientSize.Width,form.ClientSize.Height)) {
                 var button = form.Controls.OfType<Button>().First(b=>b.Text != "취소");
-                var check = form.Controls.OfType<CheckBox>().Single();
+                var check = form.Controls.OfType<CheckBox>().Single(x=>x.Name=="Confirm");
+                if(!uninstall)Assert(!form.Controls.OfType<CheckBox>().Single(x=>x.Name=="UseFeed").Checked);
                 Assert(!button.Enabled);
                 check.Checked = true;
                 Assert(button.Enabled);

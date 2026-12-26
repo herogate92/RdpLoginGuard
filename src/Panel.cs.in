@@ -26,7 +26,7 @@ public sealed class Item {
     public long Ticket{get;set;}
     public Item(string a,string b,string c,string d="",string e="",long ticket=0){A=a;B=b;C=c;D=d;E=e;Ticket=ticket;}
 }
-sealed class Sample {
+sealed partial class Sample {
     public string Auto="—",Failures="—",Sources="이벤트 기록 확인 불가",Policy="—",PolicyNote="정책 확인 불가";
     public List<Item> Blocks=new List<Item>(), Recent=new List<Item>(), History=new List<Item>(),Checks=new List<Item>();
     public List<string> Alerts=new List<string>();
@@ -34,12 +34,12 @@ sealed class Sample {
     public string Checked=DateTime.Now.ToString("HH:mm:ss");
     public void Check(string name,string status,string detail) {Checks.Add(new Item(name,status,detail));}
 }
-sealed class AppView {
+sealed partial class AppView {
     static readonly TrustedLan Lan = TrustedLan.Load("@@NETWORK@@");
     const string Base=@"C:\Program Files\RdpLoginGuard";
     const string View=Base+@"\View\";
     const string Channel="Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational";
-    const string FwTag="RdpLoginGuard - inbound RDP 3389 - ";
+    const string FwTag=RdpPort.Tag;
     [StructLayout(LayoutKind.Sequential)] struct Policy3 {public uint duration,window,threshold;}
     [DllImport("netapi32.dll",CharSet=CharSet.Unicode)]static extern int NetUserModalsGet(string server,int level,out IntPtr output);
     [DllImport("netapi32.dll")]static extern int NetApiBufferFree(IntPtr value);
@@ -82,8 +82,11 @@ sealed class AppView {
             double seconds=(now-Parse(health["LastReadUTC"])).TotalSeconds;
             s.Healthy=seconds>=-1 && seconds<=55 && health["Health"]=="ok";
             string mode=health["Mode"]=="poll"?"주기 조회":"이벤트 알림 및 주기 조회";
+            int configured=RdpPort.Configured();
+            bool live=RdpPort.Listening(s.Port);
+            s.Check("RDP 수신 포트",live?"수신 중":"대기 미확인","Windows "+configured+"   ·   적용 TCP·UDP "+s.Port);
             s.Check("로그 감시",s.Healthy?"작동 중":"점검 필요",mode+"    ·    "+Age(seconds));
-            if(!s.Healthy)s.Alerts.Add("로그 감시 상태를 확인하세요. "+(health["Health"]=="port"?"RDP 포트가 달라졌습니다.":health["Health"]=="disabled"?"이벤트 로그가 꺼져 있습니다.":health["Health"]=="capacity"?"차단 수 한도에 도달했습니다.":""));
+            if(!s.Healthy)s.Alerts.Add("로그 감시 상태를 확인하세요. "+(health["Health"]=="policy"?"정책 파일이 손상되어 차단을 중지했습니다.":health["Health"]=="port"?"RDP 포트가 달라졌습니다.":health["Health"]=="disabled"?"이벤트 로그가 꺼져 있습니다.":health["Health"]=="capacity"?"차단 수 한도에 도달했습니다.":""));
         }catch{s.Alerts.Add("감시 상태를 읽을 수 없습니다.");s.Check("로그 감시","확인 불가","작업 스케줄러에서 RdpLoginGuard를 확인하세요.");}
         try{
             double sec=(now-Parse(Lines("cleanup.txt")[0])).TotalSeconds;
@@ -103,11 +106,11 @@ sealed class AppView {
             long until=Int64.Parse(p[2]); string ip=Canon(p[0]);
             if(ip==""||ip!=p[0]) throw new InvalidDataException();
             if(p[1]=="4" && until<0){
-                s.Blocks.Add(new Item(ip,"영구","기한 없음","직접 해제","RDP 3389",until));
+                s.Blocks.Add(new Item(ip,"영구","기한 없음","직접 해제","RDP "+s.Port,until));
                 continue;
             }
             string duration=p[1]=="1"?"1시간":p[1]=="2"?"24시간":"7일";
-            s.Blocks.Add(new Item(ip,"자동 · "+duration,Remain(until,now),LocalTime(new DateTime(until,DateTimeKind.Utc)),"RDP 3389",until));
+            s.Blocks.Add(new Item(ip,"자동 · "+duration,Remain(until,now),LocalTime(new DateTime(until,DateTimeKind.Utc)),"RDP "+s.Port,until));
         }
         if(File.Exists(View+"history.tsv"))foreach(var line in Lines("history.tsv").Reverse()){
             var p=line.Split('\t');
@@ -128,6 +131,7 @@ sealed class AppView {
         try{
             fw=Activator.CreateInstance(Type.GetTypeFromProgID("HNetCfg.FwPolicy2",true));
             rules=fw.Rules;
+            try{CheckFeedRules(s,(object)rules);}catch{s.Alerts.Add("선제 차단 규칙을 대조하지 못했습니다.");}
             int current=fw.CurrentProfileTypes;
             bool enabled=current!=0;
             foreach(int n in new int[]{1,2,4})if((current&n)!=0 && !fw.FirewallEnabled(n))enabled=false;
@@ -143,14 +147,14 @@ sealed class AppView {
                     var listed=((string)r.RemoteAddresses).Split(',').Select(x=>Canon(x)).ToArray();
                     currentIPs.UnionWith(listed);
                     if(!(bool)r.Enabled || (int)r.Action!=0 || (int)r.Direction!=1 || (int)r.Protocol!=p ||
-                       (string)r.LocalPorts!="3389" || (int)r.Profiles!=Int32.MaxValue || (string)r.Grouping!="RdpLoginGuard" || !expected.SetEquals(listed))good=false;
+                       (string)r.LocalPorts!=RdpPort.Value(s.Port) || (int)r.Profiles!=Int32.MaxValue || (string)r.Grouping!="RdpLoginGuard" || !expected.SetEquals(listed))good=false;
                 }finally{ComFree((object)r);}
             }
-            foreach(string ip in currentIPs.Where(x=>!expected.Contains(x)))s.Blocks.Add(new Item(ip.Length==0?"주소 범위 확인":ip,"확인 필요","—","목록 불일치","RDP 3389"));
+            foreach(string ip in currentIPs.Where(x=>!expected.Contains(x)))s.Blocks.Add(new Item(ip.Length==0?"주소 범위 확인":ip,"확인 필요","—","목록 불일치","RDP "+s.Port));
             int pinned=s.Blocks.Count(x=>x.Ticket<0);
             s.Auto=good?(expected.Count-pinned)+"개  ·  "+pinned+"개":"확인 필요";
             s.FWOk=enabled && good;
-            s.Check("RDP 차단 규칙",good?"일치":"불일치","TCP · UDP 3389와 차단 목록 대조");
+            s.Check("RDP 차단 규칙",good?"일치":"불일치","TCP · UDP "+s.Port+"와 차단 목록 대조");
             if(!good)s.Alerts.Add("RDP 차단 내역과 방화벽 규칙을 확인하세요.");
             dynamic manual=FindRule(rules,"@@MANUAL@@");
             if(manual!=null){
@@ -178,12 +182,15 @@ sealed class AppView {
                     string ip=Canon(e.Properties[0].Value as string ?? "");
                     if(ip=="")ip="주소 미확인";
                     var ts=e.TimeCreated.Value.ToUniversalTime();
+                    int bucket=(int)((now.Ticks/TimeSpan.TicksPerHour)-(ts.Ticks/TimeSpan.TicksPerHour));
+                    if(bucket>=0 && bucket<24)s.Hours[23-bucket]++;
                     if(!stats.ContainsKey(ip))stats[ip]=new List<DateTime>();
                     stats[ip].Add(ts);
                     if((now-ts).TotalMinutes<=60){hour++;src.Add(ip);}
                 }
             }
         }
+        s.HoursRead=true;
         s.Failures=hour.ToString("N0")+"건";
         s.Sources="IP "+src.Count+"개    ·    남은 로그 기준";
         foreach(var pair in stats.OrderByDescending(k=>k.Value[0])){
@@ -194,7 +201,9 @@ sealed class AppView {
     }
     static Sample Read(){
         var s=new Sample();DateTime now=DateTime.UtcNow;
+        try{s.Port=RdpPort.Resolve(Base,false);}catch{s.Alerts.Add("RDP 포트를 읽지 못했습니다.");}
         try{ReadGuard(s,now);}catch{s.CanSee=false;s.Alerts.Add("이 계정에서 차단 목록을 읽지 못했습니다.");}
+        try{ReadFeed(s);}catch{s.FeedState="조회 실패";s.FeedInfo="선제 차단 설정을 확인하세요.";}
         try{ReadFirewall(s);}catch{s.Alerts.Add("방화벽 규칙을 대조하지 못했습니다.");}
         try{ReadPolicy(s);}catch{s.Alerts.Add("계정 잠금 정책을 확인하지 못했습니다.");}
         try{ReadRecent(s,now);}catch{s.Alerts.Add("RDP 로그인 실패 기록을 읽을 수 없습니다.");}
@@ -229,6 +238,7 @@ sealed class AppView {
         var old=table.SelectedItem as Item;
         bool reset=n!=current;
         current=n;
+        if(reset)Find<TextBox>("Search").Clear();
         var s=last??new Sample();
         List<Item> rows;
         string help,note,empty;
@@ -239,6 +249,7 @@ sealed class AppView {
                 help="자동 차단은 만료 시 해제됩니다. 영구 차단은 직접 해제할 때까지 유지됩니다.";
                 note="외부 수동 규칙은 Windows 방화벽에서 관리합니다.";
                 empty="현재 표시할 차단이 없습니다.";break;
+            case 7:
             case 1:
                 if(reset)Columns(new string[]{"접속 IP","실패 수","최근 실패","첫 실패","현재 상태"},new double[]{1.55,0.72,1.35,1.35,1.1});
                 rows=s.Recent;help="최근 24시간의 RDP 인증 실패를 IP별로 묶었습니다. 최신 3,000건까지 표시합니다.";
@@ -249,29 +260,40 @@ sealed class AppView {
                 rows=s.History;help="자동·영구 차단과 해제 기록을 최신순으로 표시합니다.";
                 note="업데이트 이후 최근 200건입니다. 실제 적용 상태는 차단 목록에서 확인하세요.";
                 empty="아직 차단 또는 해제 기록이 없습니다."; break;
+            case 4:
+                if(reset)Columns(new[]{"공인 IPv4","상태","출처","적용 범위"},new double[]{1.2,1,1,1.5});
+                rows=s.Feed;help=s.FeedInfo;note="여러 목록에 등장한 공인 IPv4입니다. 오탐이 의심되면 신뢰 IP에 등록하세요.";
+                empty=s.Config.Source=="off"?"수집 및 차단 설정에서 IPsum 자동 수집을 켜세요.":"표시할 주소가 없습니다.";break;
+            case 5:
+                if(reset)Columns(new[]{"공인 IPv4","목록 이름","적용 범위","만료","상태"},new double[]{1.18,1,1.25,1.12,0.88});
+                rows=s.Imports;help="묶음 "+s.Config.Batches.Count+" / 16   ·   주소 "+rows.Count.ToString("N0")+" / 8,192   ·   IPv4 단일 주소";
+                note="선택 묶음을 삭제해도 다른 출처의 차단은 유지됩니다.";empty="파일을 열거나 IP를 붙여넣어 목록을 만드세요.";break;
+            case 6:
+                if(reset)Columns(new[]{"공인 IPv4","적용 대상","처리 방식"},new double[]{1,1.35,1.45});
+                rows=s.Trusted;help="신뢰 IP는 이 프로그램에서 관리하는 모든 IP 차단에서 제외됩니다.";
+                note="기존 차단 기록은 보존됩니다. 신뢰 해제 시 유효한 차단이 다시 적용됩니다.";empty="고정된 관리용 공인 IPv4를 등록할 수 있습니다.";break;
             default:
                 if(reset)Columns(new string[]{"점검 항목","상태","세부 정보"},new double[]{1.25,1,3.25});
                 rows=s.Checks;help="감시 작업과 별도로 만료 정리 작업이 1분마다 실행됩니다.";
                 note="두 작업이 모두 지연되면 집에서 직접 접속해 작업 스케줄러를 확인하세요.";
                 empty="점검 중입니다.";break;
         }
-        Text("Help",help);Text("Note",note); Text("Empty",last==null?"불러오는 중…":empty);
-        Find<TextBlock>("Empty").Visibility=rows.Count==0?Visibility.Visible:Visibility.Collapsed;
-        Find<Button>("Permanent").Visibility=n<2?Visibility.Visible:Visibility.Collapsed;
-        Find<Button>("Release").Visibility=n==0?Visibility.Visible:Visibility.Collapsed;
+        FormatPage(s,n,ref rows,help,note,empty);
         table.ItemsSource=rows;
         if(old!=null && !reset)table.SelectedItem=rows.FirstOrDefault(x=>x.A==old.A && x.B==old.B && x.Ticket==old.Ticket);
         ButtonState();
     }
     void ButtonState(){
         var entry=table.SelectedItem as Item;
-        Find<Button>("Permanent").IsEnabled=!working && current<2 && last!=null && last.CanSee;
+        StateButtons(entry);
+        Find<Button>("Permanent").IsEnabled=!working && current<2 && last!=null && last.CanSee && last.Port>0;
         Find<Button>("Release").IsEnabled=!working && current==0 && entry!=null && (entry.Ticket<0 || entry.Ticket>DateTime.UtcNow.Ticks) && last!=null && last.CanSee;
     }
     void Show(Sample s) {
         last=s;
         Text("Auto",s.Auto);Text("Failures",s.Failures);Text("Sources",s.Sources);
-        Text("Policy",s.Policy);Text("PolicyNote",s.PolicyNote);
+        Text("Policy","Windows 계정 잠금   "+s.Policy+"    ·    내부망 포함");Text("PolicyNote","60초 내 3회 실패 시 차단");
+        DrawDashboard(s);
         bool healthy=s.Healthy && s.Recovery && s.FWOk && s.Alerts.Count==0;
         Text("Health",healthy?"감시 중":"확인 필요");
         Find<Border>("Chip").Background=new SolidColorBrush(healthy?Color.FromRgb(25,83,80):Color.FromRgb(128,78,32));
@@ -279,17 +301,17 @@ sealed class AppView {
         Find<Border>("Alert").Visibility=s.Alerts.Count>0?Visibility.Visible:Visibility.Collapsed;
         Text("AlertMsg",String.Join("  ",s.Alerts.Take(3).ToArray()));
         Text("Time",s.Checked+" 갱신    ·    10초 간격");
-        SelectTab(current<0?0:current);
+        SelectTab(current<0?7:current);
     }
     async void Refresh(){
-        if(reading||working)return;
+        if(reading||working || modal)return;
         reading=true;
-        try{var data=await Task.Run(()=>Read());Show(data);}
+        try{var data=await Task.Run(()=>Read());if(!modal && !working)Show(data);}
         catch{Text("Health","조회 실패");Find<Border>("Alert").Visibility=Visibility.Visible;Text("AlertMsg","상태를 다시 확인하세요. 화면이 최신 정보가 아닐 수 있습니다.");}
         finally{reading=false;}
     }
     async void Permanent(){
-        if(working || last==null || !last.CanSee || current>1)return;
+        if(working || last==null || !last.CanSee || current>1 || last.Port<1)return;
         var selected=table.SelectedItem as Item;
         working=true;ButtonState();
         try{
@@ -319,7 +341,7 @@ sealed class AppView {
             };
             dialog.Loaded+=(a,b)=>{box.Focus();box.SelectAll();};
             if(dialog.ShowDialog()!=true)return;
-            if(MessageBox.Show(w,ip+"의 RDP 접속을 영구 차단할까요?\n\nTCP·UDP 3389에 적용되며 기존 자동 차단도 영구 차단으로 전환됩니다. 직접 해제하거나 프로그램을 제거할 때까지 유지됩니다.",
+            if(MessageBox.Show(w,ip+"의 RDP 접속을 영구 차단할까요?\n\nTCP·UDP "+last.Port+"에 적용되며 기존 자동 차단도 영구 차단으로 전환됩니다. 직접 해제하거나 프로그램을 제거할 때까지 유지됩니다.",
                 "영구 차단 확인",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             int result=await InvokeGuard("--permanent "+ip);
             string msg=result==0?"영구 차단했습니다. 차단 목록에서 직접 해제할 수 있습니다.":
@@ -345,7 +367,7 @@ sealed class AppView {
         working=true;ButtonState();
         try{
             string kind=entry.Ticket<0?"영구 차단":"자동 차단";
-            if(MessageBox.Show(w,entry.A+"의 RDP "+kind+"을 해제할까요?\n\n자동 차단 단계가 초기화됩니다. 새 로그인 실패가 반복되면 다시 자동 차단될 수 있습니다.\n계정 잠금과 외부 수동 규칙은 그대로 유지됩니다.",kind+" 해제",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            if(MessageBox.Show(w,entry.A+"의 RDP "+kind+"을 해제할까요?\n\n자동 차단 단계가 초기화됩니다. 새 로그인 실패가 반복되면 다시 자동 차단될 수 있습니다.\n계정 잠금과 다른 출처의 차단은 그대로 유지됩니다.",kind+" 해제",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             int result=await InvokeGuard("--release "+entry.A+" "+entry.Ticket.ToString(CultureInfo.InvariantCulture));
             string msg=result==0?kind+"을 해제했습니다.":result==6?"차단이 이미 끝났거나 바뀌었습니다. 목록을 갱신합니다.":"해제를 확인하지 못했습니다. 방화벽 상태를 확인하세요.";
             MessageBox.Show(w,msg,"자동 차단 해제",MessageBoxButton.OK,result==0?MessageBoxImage.Information:MessageBoxImage.Warning);
@@ -354,12 +376,13 @@ sealed class AppView {
     }
     AppView(){
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))w=(Window)XamlReader.Load(stream);
-        Text("LanFooter","자동 차단 제외    "+Lan.Cidr+"  ·  이 PC 자체");
+        Text("LanFooter","내부망 예외\n"+Lan.Cidr);
         w.Width=Math.Min(w.Width,SystemParameters.WorkArea.Width-20);w.Height=Math.Min(w.Height,SystemParameters.WorkArea.Height-16);
         table=Find<DataGrid>("Table");
-        int k=0;foreach(string name in new[]{"Blocked","Recent","History","Checks"}) {
+        int k=0;foreach(string name in new[]{"Blocked","Recent","History","Checks","Proactive","Imported","Trusted","Home"}) {
             int n=k++;Find<RadioButton>(name).Checked+=(a,b)=>SelectTab(n);
         }
+        SetupFeedBar();
         table.SelectionChanged+=(a,b)=>ButtonState();
         Find<Button>("Reload").Click+=(a,b)=>Refresh();
         Find<Button>("Permanent").Click+=(a,b)=>Permanent();
@@ -368,23 +391,51 @@ sealed class AppView {
         timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};
         timer.Tick+=(a,b)=>Refresh();
         w.Closed+=(a,b)=>timer.Stop();
-        SelectTab(0);
+        SelectTab(7);
     }
 #if PREVIEW
     void Preview(string path) {
-        var s=new Sample{Auto="1개  ·  1개",Failures="14건",Sources="IP 3개    ·    남은 로그 기준",Policy="10회 / 10분",PolicyNote="실패 횟수 초기화 10분   ·   내부망 포함",Healthy=true,FWOk=true,Recovery=true};
-        s.Blocks.Add(new Item("192.0.2.109","자동 · 1시간","41분","12/26  20:18:05","RDP 3389",DateTime.UtcNow.AddHours(1).Ticks));
-        s.Blocks.Add(new Item("192.0.2.91","영구","기한 없음","직접 해제","RDP 3389",-1));
+        var s=new Sample{Port=43989,Auto="1개  ·  1개",Failures="14건",Sources="IP 3개    ·    남은 로그 기준",Policy="10회 / 10분",PolicyNote="실패 횟수 초기화 10분   ·   내부망 포함",Healthy=true,FWOk=true,Recovery=true};
+        s.Blocks.Add(new Item("192.0.2.109","자동 · 1시간","41분","12/26  20:18:05","RDP "+s.Port,DateTime.UtcNow.AddHours(1).Ticks));
+        s.Blocks.Add(new Item("192.0.2.91","영구","기한 없음","직접 해제","RDP "+s.Port,-1));
         s.Blocks.Add(new Item("203.0.113.94","수동","기한 없음","직접 관리","모든 포트"));
         s.Check("로그 감시","작동 중","이벤트 알림 및 주기 조회    ·    15초 전");
         s.Check("독립 만료 정리","작동 중","1분마다 실행    ·    40초 전");
         s.Check("계정 잠금","10회 / 10분","IP 차단이 끝나도 계정 잠금은 별도로 유지됩니다.");
         s.Check("내부망 예외","적용 범위",Lan.Cidr+" 및 이 PC 주소는 자동 차단에서 제외");
+        s.FeedKnown=true;s.FeedState="사용 중";s.FeedInfo="IPsum 6+   ·   사용 중   ·   RDP 43989   ·   게시 12/26 11:05   ·   갱신 시도 12/26 17:15";
+
+        foreach(string ip in new[]{"192.0.2.50","198.51.100.75","203.0.113.56"}){
+            s.Feed.Add(new Item(ip,"선제 차단","IPsum 6+","RDP 43989"));
+        }
+        s.Port=43989;s.Config.Source="rdp";s.FeedKnown=true;s.HoursRead=true;
+        s.Hours=new[]{1,0,3,3,1,2,3,4,6,3,2,1,1,0,1,5,8,5,3,1,0,3,1,14};
+        s.Recent.Add(new Item("192.0.2.109","8회","12/26  20:18:05","12/26  19:42:17","차단 목록에 있음"));
+        s.Recent.Add(new Item("192.0.2.91","4회","12/26  20:07:19","12/26  19:33:14","차단 목록에 있음"));
+        s.Recent.Add(new Item("203.0.113.94","2회","12/26  19:54:00","12/26  19:36:11","—"));
+        s.Config.Batches.Add(new Batch{Name="목록 01",Scope="tcp:80,443"});
+        s.Imports.Add(new Item("198.51.100.5","목록 01","TCP 80,443","기한 없음","차단 대상"));
+        s.Checked="20:20:15";
         Show(s);table.SelectedIndex=0;
+        var search=Find<TextBox>("Search");
+        search.Text="192.0.2.";
+        if(table.Items.Count!=2)throw new Exception("Search filter");
+        search.Clear();
+        table.SelectedIndex=0;
+        var scopeDialog=new Dialog(w,"미리보기",610);
+        if(scopeDialog.Scope("tcp:80,443",s.Port)()!="tcp:80,443")throw new Exception("Port selection");
+        var preview=new Dialog(scopeDialog.Box,"테스트",610);
+        bool clicked=false;
+        preview.Button(preview.Row(),"등록 계속",()=>clicked=true,true).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(!clicked)throw new Exception("Preview action");
+        preview.Box.Close();
+        scopeDialog.Box.Close();
         var view=(Grid)w.Content;view.Background=w.Background;
-        for(int i=0;i<2;i++){
-            if(i>0) {Find<RadioButton>("Checks").IsChecked=true;}
-            int width=i==0?904:760,height=i==0?620:536;
+        string[] pages={"Home","Checks","Proactive","Imported","Blocked","Recent","History","Trusted"};
+        for(int i=0;i<pages.Length;i++){
+            Find<RadioButton>(pages[i]).IsChecked=true;
+            if(Find<TextBlock>("PageTitle").Text!=Titles[current])throw new Exception("Navigation");
+            int width=i==0?1130:940,height=i==0?765:625;
             for(int z=0;z<4;z++){
             view.Measure(new Size(width,height));view.Arrange(new Rect(0,0,width,height));view.UpdateLayout();
             view.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(delegate{}));

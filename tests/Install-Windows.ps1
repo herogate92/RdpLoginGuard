@@ -11,7 +11,7 @@ $arp = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RdpLoginGuard'
 $link = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'RdpLoginGuard.lnk'
 if ((Test-Path $root) -or (Test-Path $arp) -or (Test-Path $link)) { throw 'Not a clean runner' }
 $tasks = 'RdpLoginGuard','RdpLoginGuardExpiry'
-$installer = (Resolve-Path '.\build\release\RdpLoginGuard-Setup-1.0.0-x64.exe').Path
+$installer = (Resolve-Path '.\build\release\RdpLoginGuard-Setup-1.3.0-x64.exe').Path
 $module = [Reflection.Assembly]::LoadFile($installer)
 $flags = [Reflection.BindingFlags]'NonPublic,Instance,Public'
 function New-TestObject($Type, [object[]]$Arguments) {
@@ -28,7 +28,7 @@ $log = [System.Diagnostics.Eventing.Reader.EventLogConfiguration]::new($channel)
 if (!$log.IsEnabled) { $log.IsEnabled = $true; $log.SaveChanges() }
 $log.Dispose()
 Write-Output 'Testing package on a disposable Windows instance'
-Invoke-InstallerMethod $machine 'Install' @($network)
+Invoke-InstallerMethod $machine 'Install' @($network,$false)
 if (!(Test-Path $arp) -or !(Test-Path $link)) { throw 'Missing Apps or Start menu entry' }
 foreach ($name in $tasks) {
     $job = Get-ScheduledTask -TaskName $name -TaskPath '\'
@@ -45,7 +45,7 @@ if ((Get-FileHash "$root\RdpLoginGuard.exe").Hash -ne (Get-FileHash "$root\RdpGu
 $healthy = Start-Process -FilePath "$root\RdpGuardPanel.exe" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
 if ($healthy.ExitCode -ne 0) { throw 'Dashboard status check failed' }
 $protected = $false
-try { Invoke-InstallerMethod $machine 'Install' @($network) } catch { $protected = $true }
+try { Invoke-InstallerMethod $machine 'Install' @($network,$false) } catch { $protected = $true }
 if (!$protected) { throw 'Existing installations must not be overwritten' }
 Write-Output 'PASS: clean install, protected folders, tasks, dashboard and duplicate rejection.'
 # Synthetic, non-routable documentation address. No network connections or sign-in attempts.
@@ -55,14 +55,15 @@ $row = '192.0.2.90',1,($now+[TimeSpan]::TicksPerHour),$now
 Set-Content -LiteralPath "$root\Data\bans.tsv" -Value ($row -join [char]9) -Encoding ASCII
 Start-ScheduledTask -TaskName 'RdpLoginGuardExpiry'
 $fw = New-Object -ComObject HNetCfg.FwPolicy2
-$names = 'RdpLoginGuard - inbound RDP 3389 - TCP','RdpLoginGuard - inbound RDP 3389 - UDP'
+$port = [int](Get-Content "$root\View\rdp.port")
+$names = 'RdpLoginGuard - inbound RDP - TCP','RdpLoginGuard - inbound RDP - UDP'
 for ($i=0;$i -lt 30;$i++) {
     Start-Sleep -Milliseconds 500
     try { if ($fw.Rules.Item($names[1])) { break } } catch {}
 }
 foreach ($name in $names) {
     $rule = $fw.Rules.Item($name)
-    if ($rule.Grouping -ne 'RdpLoginGuard' -or $rule.LocalPorts -ne '3389' -or
+    if ($rule.Grouping -ne 'RdpLoginGuard' -or $rule.LocalPorts -ne $port.ToString() -or
         $rule.RemoteAddresses -notlike '192.0.2.90*') { throw 'Unexpected managed rule' }
 }
 function Test-PermanentAction([string]$Action,[int]$Expected) {
@@ -78,6 +79,40 @@ Test-PermanentAction '--release 192.0.2.90 -1' 6
 Test-PermanentAction "--release 192.0.2.90 $ticket" 0
 Test-PermanentAction '--permanent 192.0.2.90' 0
 Write-Output 'PASS: private IP rejection, permanent conversion, stale ticket rejection and removal.'
+# Offline test of the same policy transport as the dashboard, with the monitor stopped.
+if ((Get-ScheduledTask -TaskName 'RdpLoginGuard').State -eq 'Running') { throw 'Monitor still running' }
+$profile = $module.GetType('Profile')
+function Invoke-TestPolicy([string]$Old,[string]$New) {
+    $before = $profile.GetMethod('Parse',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@($Old))
+    $id = $profile.GetMethod('Id',$flags).Invoke($before,@())
+    $param = [object[]]@([Text.Encoding]::UTF8.GetBytes($New),$null)
+    $map = $profile.GetMethod('Share',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,$param)
+    try { Test-PermanentAction "--feed-apply $id $($param[1])" 0 }
+    finally { $map.Dispose() }
+}
+$feedNames = 'TCP','UDP','All' | ForEach-Object { "RdpLoginGuard - Lists - $_ 01" }
+$fixture = 1..40 | ForEach-Object { '1.2.3.' + $_ }
+$header = [DateTime]::UtcNow.Ticks.ToString() + [char]9 + '40'
+[IO.File]::WriteAllLines("$root\Data\feed6.cache",(@($header)+$fixture),[Text.Encoding]::ASCII)
+$before="1`toff`t6`n"
+$after="1`trdp`t6`nT`t1.2.3.2`n"
+Invoke-TestPolicy $before $after
+foreach ($name in $feedNames[0..1]){
+    $r = $fw.Rules.Item($name)
+    if($r.LocalPorts -ne $port.ToString() -or $r.RemoteAddresses.Split(',').Count -ne 39 -or
+       ($r.RemoteAddresses -split ',' | Where-Object { $_.Split('/')[0] -eq '1.2.3.2' })){ throw 'RDP scope/exemption failed' }
+}
+$id=$profile.GetMethod('Id',$flags).Invoke($profile.GetMethod('Parse',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@($after)),@())
+$deadline=(Get-Content "$root\Data\policy.dat" -TotalCount 1)
+Test-PermanentAction "--feed-undo $id $deadline" 0
+Invoke-TestPolicy $before "1`tall`t6`n"
+if ($fw.Rules.Item($feedNames[2]).Protocol -ne 256) { throw 'All protocols scope failed' }
+Test-PermanentAction '--feed-off' 0
+if ($fw.Rules.Item($names[0]).RemoteAddresses -notlike '192.0.2.90*') { throw 'Permanent rule lost' }
+Invoke-TestPolicy $before "1`toff`t6`nB`tTest`ttcp:80,443`t$now`nI`t1.2.3.4`t3155378975999999999`n"
+if ($fw.Rules.Item($feedNames[0]).LocalPorts -ne '80,443') { throw 'Custom scope failed' }
+$names += $feedNames
+Write-Output 'PASS: feed, exception, rollback, protocol scope, imports and independence.'
 $manual = 'Non-guard fixture'
 $null = New-NetFirewallRule -DisplayName $manual -Direction Inbound -Action Block -Protocol TCP -LocalPort 3389 -RemoteAddress '192.0.2.91'
 Write-Output 'PASS: independent cleanup worker reconciles both managed rules.'
