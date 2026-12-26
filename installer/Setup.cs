@@ -84,9 +84,9 @@ internal sealed class Setup : Form {
         } else {
             Line("제거하기 전에 RdpLoginGuard 관리 화면을 닫아 주세요.",110,52,16,false,Ink);
             Line("제거할 항목",174,28,16,true,Ink);
-            Line("•  로그인 감시와 만료 정리 작업\n•  이 프로그램이 만든 RDP 자동 차단 규칙\n•  프로그램 파일, 내부망 설정, 차단 이력과 시작 메뉴 바로 가기",211,82,15,false,Ink);
+            Line("•  로그인 감시와 만료 정리 작업\n•  이 프로그램이 만든 자동·영구 차단 규칙\n•  프로그램 파일, 내부망 설정, 차단 이력과 시작 메뉴 바로 가기",211,82,15,false,Ink);
             Line("수동 차단 규칙과 Windows 이벤트 로그는 유지됩니다.\n일부 파일은 PC를 다시 시작할 때 삭제됩니다.",296,54,15,false,Ink);
-            confirm.Text = "자동 차단이 해제되고 프로그램의 로컬 기록이 삭제됨을 이해했습니다.";
+            confirm.Text = "자동·영구 차단이 해제되고 프로그램의 로컬 기록이 삭제됨을 이해했습니다.";
         }
         confirm.Bounds = new Rectangle(35,349,550,32);
         confirm.CheckedChanged += delegate { ok.Enabled = confirm.Checked; };

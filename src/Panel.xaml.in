@@ -46,7 +46,7 @@
   <Grid Grid.Row="2" Margin="22,17,22,14">
    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
    <Border Style="{StaticResource Tile}" Margin="0,0,6,0"><StackPanel>
-    <TextBlock Style="{StaticResource Caption}" Text="자동 차단 중"/><TextBlock Style="{StaticResource Metric}" Name="Auto" Foreground="#135BBA" Text="—"/><TextBlock Style="{StaticResource Caption}" Text="60초 안에 3회 실패"/>
+    <TextBlock Style="{StaticResource Caption}" Text="자동 차단  ·  영구 차단"/><TextBlock Style="{StaticResource Metric}" Name="Auto" Foreground="#135BBA" Text="—"/><TextBlock Style="{StaticResource Caption}" Text="자동 기준  ·  60초 안에 3회 실패"/>
    </StackPanel></Border>
    <Border Grid.Column="1" Style="{StaticResource Tile}" Margin="6,0,6,0"><StackPanel>
     <TextBlock Style="{StaticResource Caption}" Text="최근 1시간 로그인 실패"/><TextBlock Style="{StaticResource Metric}" Name="Failures" Text="—"/><TextBlock Style="{StaticResource Caption}" Name="Sources" Text="Windows 기록 기준"/>
@@ -70,6 +70,7 @@
     </Grid>
     <DockPanel Grid.Row="3" Margin="0,11,0,0">
      <Button Name="Release" DockPanel.Dock="Right" Style="{StaticResource Btn}" Background="#215AA6" Foreground="White" Padding="15,8" Content="선택한 IP 해제" IsEnabled="False"/>
+     <Button Name="Permanent" DockPanel.Dock="Right" Style="{StaticResource Btn}" Background="#FFE9E5" Foreground="#A43824" Padding="15,8" Margin="0,0,9,0" Content="IP 영구 차단" IsEnabled="False"/>
      <TextBlock Name="Note" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
     </DockPanel>
    </Grid>

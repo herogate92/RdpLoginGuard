@@ -85,7 +85,7 @@ sealed class Guard {
             }
             File.AppendAllText(LogFile,Stamp(Now())+"\t"+s.Replace('\n',' ').Replace('\r',' ') + Environment.NewLine);
             string[] entry=s.Split('\t');
-            if(entry.Length>=2 && (entry[0]=="BAN"||entry[0]=="EXPIRE"||entry[0]=="RELEASE") && Source(entry[1])==entry[1]){
+            if(entry.Length>=2 && (entry[0]=="PERMANENT"||entry[0]=="UNPIN"||entry[0]=="BAN"||entry[0]=="EXPIRE"||entry[0]=="RELEASE") && Source(entry[1])==entry[1]){
                 string file=Path.Combine(View,"history.tsv");
                 var lines=File.Exists(file)?File.ReadAllLines(file).Reverse().Take(199).Reverse():Enumerable.Empty<string>();
                 WriteFile(file,String.Join("\n",lines.Concat(new string[]{Stamp(Now())+"\t"+s}).ToArray()));
@@ -113,6 +113,7 @@ sealed class Guard {
     void Expire(long now) {
         foreach(var p in ips.ToArray()) {
             History h=p.Value;
+            if(h.Level==4) continue;
             while(h.Times.Count>0 && h.Times.Peek()<now-Window) h.Times.Dequeue();
             if (h.Until>0 && h.Until<=now && h.Last>0) {
                 Log("EXPIRE\t"+p.Key);
@@ -153,7 +154,14 @@ sealed class Guard {
         long until,last;
         if(a.Length!=4 || String.IsNullOrEmpty(a[0]) || Source(a[0])!=a[0] || !Int32.TryParse(a[1],out level) ||
             !Int64.TryParse(a[2],out until) || !Int64.TryParse(a[3],out last) ||
-            level<0 || level>3 || until<=0 || until>DateTime.MaxValue.Ticks-Forget || last<0 || last>=until || ips.ContainsKey(a[0])) return false;
+            last<0 || last>=until || ips.ContainsKey(a[0])) return false;
+        if(level==4) {
+            // Only an explicit administrative decision can write a non-expiring record.
+            if(until!=DateTime.MaxValue.Ticks || last==0 || !TrustedLan.PermanentCandidate(a[0]))return false;
+            ips.Add(a[0],new History {Level=4,Until=until,Last=last});
+            return true;
+        }
+        if(level<0 || level>3 || until<=0 || until>DateTime.MaxValue.Ticks-Forget)return false;
         // A disabled, expired or manually released row can never become a live ban again on a clock rollback.
         if (last==0 && until>now) return false;
         if (last>0 && (level==0 || last>now+2*Sec || until-last!=TimeSpan.TicksPerHour*(level==1?1:level==2?24:168)))return false;
@@ -181,13 +189,45 @@ sealed class Guard {
             .OrderBy(p=>p.Key,StringComparer.Ordinal)
             .Select(p=>String.Join("\t",p.Key,p.Value.Level.ToString(),p.Value.Until.ToString(),p.Value.Last.ToString())).ToArray()));
     }
+    // A negative ticket identifies the specific permanent decision, not a date of expiry.
+    static long Ticket(History h) { return h.Level==4 ? -h.Last : h.Until; }
+    static IEnumerable<string> ConnectedPeers() {
+        foreach(var c in IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()){
+            if(c.LocalEndPoint.Port!=3389 || c.State!=TcpState.Established) continue;
+            IPAddress ip=c.RemoteEndPoint.Address;
+            yield return (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+        }
+    }
+    int Pin(string addr,long now,IEnumerable<string> peers) {
+        if(String.IsNullOrEmpty(addr) || Source(addr)!=addr || !TrustedLan.PermanentCandidate(addr)) return 4;
+        if(peers.Contains(addr))return 7;
+        History existing;
+        if(ips.TryGetValue(addr,out existing) && existing.Level==4)return 6;
+        if(ips.Values.Count(x=>x.Level==4)>=128 ||
+           ((existing==null || existing.Until<=now) && ips.Values.Count(x=>x.Until>now)>=MaxActive)) return 9;
+        ips[addr]=new History{Level=4,Until=DateTime.MaxValue.Ticks,Last=now};
+        changed=true;
+        Log("PERMANENT\t"+addr);
+        return 0;
+    }
+    int MakePermanent(string addr) {
+        using(Transaction()){
+            RefreshLocal();
+            long now=Now();
+            Load(now);
+            int result=Pin(addr,now,ConnectedPeers());
+            if(result!=0)return result;
+            Reconcile(now,true);
+            return 0;
+        }
+    }
     bool Release(string addr, long expected,long now) {
         History h;
-        if(Source(addr)==null || !ips.TryGetValue(addr,out h) || h.Until!=expected || h.Until<=now || h.Last<=0) return false;
+        if(Source(addr)==null || !ips.TryGetValue(addr,out h) || Ticket(h)!=expected || h.Until<=now || h.Last<=0) return false;
         // A release is only for this particular ban. Suppress old events on restarts, not future failures.
         ips[addr]=new History{Level=0,Last=0,Until=now};
         changed=true;
-        Log("RELEASE\t"+addr);
+        Log((h.Level==4?"UNPIN\t":"RELEASE\t")+addr);
         return true;
     }
 
@@ -318,7 +358,7 @@ sealed class Guard {
         b.AppendLine(now.ToString(CultureInfo.InvariantCulture));
         foreach(var p in entries.OrderBy(x=>x.Value.Until)){
             if(p.Value.Until>now && p.Value.Last>0)
-                b.AppendLine(p.Key+"\t"+p.Value.Level+"\t"+p.Value.Until);
+                b.AppendLine(p.Key+"\t"+p.Value.Level+"\t"+Ticket(p.Value));
         }
         return b.ToString();
     }
@@ -508,6 +548,10 @@ sealed class Guard {
             if(args.Length==1 && args[0]=="--self-test"){Test();SafetyTests();return 0;}
             if(args.Length==1 && args[0]=="--replay"){Replay();return 0;}
             if(!String.Equals(Root.TrimEnd('\\'),@"C:\Program Files\RdpLoginGuard",StringComparison.OrdinalIgnoreCase))return 8;
+            if(args.Length==2 && args[0]=="--permanent"){
+                if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))return 3;
+                return new Guard().MakePermanent(args[1]);
+            }
             if(args.Length==3 && args[0]=="--release"){
                 if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))return 3;
                 long expected;

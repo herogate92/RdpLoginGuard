@@ -25,6 +25,17 @@ internal sealed class TrustedLan {
     internal bool Contains(byte[] b) {
         return b.Length == 4 && b[0] == network[0] && b[1] == network[1] && b[2] == network[2];
     }
+    internal static bool PermanentCandidate(string text) {
+        IPAddress ip;
+        if (String.IsNullOrEmpty(text) || text.Length>45 || text.Contains("%") ||
+            !IPAddress.TryParse(text,out ip) || !String.Equals(ip.ToString(),text,StringComparison.OrdinalIgnoreCase)
+            || IPAddress.IsLoopback(ip) || ip.IsIPv4MappedToIPv6) return false;
+        byte[] b = ip.GetAddressBytes();
+        if (b.Length == 16) return (b[0]&224)==32; // global unicast only
+        return !(b[0]==0 || b[0]==10 || b[0]==127 || b[0]>=224 ||
+            (b[0]==100 && b[1]>=64 && b[1]<=127) || (b[0]==169 && b[1]==254) ||
+            (b[0]==172 && b[1]>=16 && b[1]<=31) || (b[0]==192 && b[1]==168));
+    }
     internal string Adjacent(int offset) {
         return String.Format(CultureInfo.InvariantCulture, "{0}.{1}.{2}.", network[0], network[1],
                              (network[2]+256+offset)%256);

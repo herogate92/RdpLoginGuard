@@ -65,6 +65,19 @@ foreach ($name in $names) {
     if ($rule.Grouping -ne 'RdpLoginGuard' -or $rule.LocalPorts -ne '3389' -or
         $rule.RemoteAddresses -notlike '192.0.2.90*') { throw 'Unexpected managed rule' }
 }
+function Test-PermanentAction([string]$Action,[int]$Expected) {
+    $p = Start-Process -FilePath "$root\RdpLoginGuard.exe" -ArgumentList $Action -PassThru -Wait -WindowStyle Hidden
+    if ($p.ExitCode -ne $Expected) { throw "Unexpected permanent operation exit code $($p.ExitCode)" }
+}
+Test-PermanentAction '--permanent 10.77.42.2' 4
+Test-PermanentAction '--permanent 192.0.2.90' 0
+$ticket = ((Get-Content "$root\View\active.tsv")[1] -split '\s+')[2]
+if ([long]$ticket -ge 0) { throw 'Missing permanent decision' }
+Test-PermanentAction '--permanent 192.0.2.90' 6
+Test-PermanentAction '--release 192.0.2.90 -1' 6
+Test-PermanentAction "--release 192.0.2.90 $ticket" 0
+Test-PermanentAction '--permanent 192.0.2.90' 0
+Write-Output 'PASS: private IP rejection, permanent conversion, stale ticket rejection and removal.'
 $manual = 'Non-guard fixture'
 $null = New-NetFirewallRule -DisplayName $manual -Direction Inbound -Action Block -Protocol TCP -LocalPort 3389 -RemoteAddress '192.0.2.91'
 Write-Output 'PASS: independent cleanup worker reconciles both managed rules.'
