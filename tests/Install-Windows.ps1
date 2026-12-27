@@ -10,8 +10,8 @@ $root = 'C:\Program Files\RdpLoginGuard'
 $arp = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RdpLoginGuard'
 $link = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'RdpLoginGuard.lnk'
 if ((Test-Path $root) -or (Test-Path $arp) -or (Test-Path $link)) { throw 'Not a clean runner' }
-$tasks = 'RdpLoginGuard','RdpLoginGuardExpiry'
-$installer = (Resolve-Path '.\build\release\RdpLoginGuard-Setup-1.3.1-x64.exe').Path
+$tasks = 'RdpLoginGuard','RdpLoginGuardExpiry','RdpLoginGuardWatchdog'
+$installer = (Resolve-Path '.\build\release\RdpLoginGuard-Setup-1.4.0-x64.exe').Path
 $module = [Reflection.Assembly]::LoadFile($installer)
 $flags = [Reflection.BindingFlags]'NonPublic,Instance,Public'
 function New-TestObject($Type, [object[]]$Arguments) {
@@ -49,6 +49,7 @@ try { Invoke-InstallerMethod $machine 'Install' @($network,$false) } catch { $pr
 if (!$protected) { throw 'Existing installations must not be overwritten' }
 Write-Output 'PASS: clean install, protected folders, tasks, dashboard and duplicate rejection.'
 # Synthetic, non-routable documentation address. No network connections or sign-in attempts.
+if(!(Test-Path "$root\View\watchdog.txt") -or (Get-Content "$root\View\watchdog.txt") -contains 'State=error'){throw 'Watchdog startup failed'}
 Stop-ScheduledTask -TaskName 'RdpLoginGuard'
 $now = [DateTime]::UtcNow.Ticks
 $row = '192.0.2.90',1,($now+[TimeSpan]::TicksPerHour),$now
@@ -119,7 +120,24 @@ $next = ($current.Substring($deadline.Length+1) -split '==\n')[0]
 $id=$profile.GetMethod('Id',$flags).Invoke($profile.GetMethod('Parse',[Reflection.BindingFlags]'NonPublic,Static').Invoke($null,@($next)),@())
 Test-PermanentAction "--feed-confirm $id $deadline" 0
 if ((Get-Content "$root\Data\policy.dat" -TotalCount 1) -ne '0') {throw 'Policy confirmation failed'}
-Start-ScheduledTask -TaskName 'RdpLoginGuard'
+# Only on this disposable runner. Simulate the first stale observation in
+# private state, then let the real scheduled watchdog recover the stopped worker.
+$when=[DateTime]::UtcNow
+$stamp=(Get-Item -LiteralPath "$root\View\health.txt").LastWriteTimeUtc.Ticks
+$prior=@($when.AddSeconds(-65).Ticks,0,$stamp,0) -join [char]9
+[IO.File]::WriteAllText("$root\Data\watchdog.state",$prior)
+Start-ScheduledTask -TaskName 'RdpLoginGuardWatchdog'
+for ($i=0;$i -lt 60;$i++) {
+    Start-Sleep -Milliseconds 500
+    if ((Get-ScheduledTask -TaskName 'RdpLoginGuard').State -eq 'Running' -and
+        (Get-Item "$root\View\health.txt").LastWriteTimeUtc -gt $when -and
+        (Get-Content "$root\View\watchdog.txt") -contains 'Restarts=1') { break }
+}
+if ($i -eq 60) {throw 'Independent watchdog did not restart the correct monitor'}
+if ((Get-Content "$root\View\health.txt") -notcontains 'Network=baseline') {
+    if ((Get-Content "$root\View\health.txt") -notcontains 'Network=ok') {throw 'Missing Windows network statistics'}
+}
+Write-Output 'PASS: real watchdog recovery of the stopped monitor and counters.'
 for ($i=0;$i -lt 20;$i++) {
     Start-Sleep -Milliseconds 500
     $healthy = Start-Process -FilePath "$root\RdpGuardPanel.exe" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru

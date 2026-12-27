@@ -34,3 +34,9 @@
 !/src/Dialogs.cs
 !/tests/Preview.ps1
 !/src/Firewall.cs
+!/src/Resilience.cs
+!/src/Watchdog.cs
+!/tests/LoadTests.cs.in
+!/tests/Load.ps1
+!/src/TrafficPanel.cs
+!/docs/load-demo.png

@@ -16,7 +16,7 @@
   <Style x:Key="Tab" TargetType="RadioButton">
    <Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#BBCEE3"/><Setter Property="Margin" Value="0,2"/><Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-    <Border Background="Transparent" Padding="14,11" x:Name="TabBorder" CornerRadius="7"><ContentPresenter/></Border>
+    <Border Background="Transparent" Padding="14,8" x:Name="TabBorder" CornerRadius="7"><ContentPresenter/></Border>
     <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabBorder" Property="Background" Value="#243E57"/></Trigger>
      <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="White"/><Setter TargetName="TabBorder" Property="Background" Value="#2357AE"/></Trigger>
     </ControlTemplate.Triggers>
@@ -35,7 +35,7 @@
   <Grid.ColumnDefinitions><ColumnDefinition Width="188"/><ColumnDefinition/></Grid.ColumnDefinitions>
   <Border Background="#10263D" Padding="12,22,12,16">
    <DockPanel>
-    <StackPanel DockPanel.Dock="Bottom" Margin="13,0"><TextBlock Text="RdpLoginGuard   1.3.1" FontSize="12" Foreground="#A9BDD4"/><TextBlock Name="LanFooter" TextWrapping="Wrap" Margin="0,5,0,0" FontSize="11" Foreground="#8BABCA"/></StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="13,0"><TextBlock Text="RdpLoginGuard   1.4.0" FontSize="12" Foreground="#A9BDD4"/><TextBlock Name="LanFooter" TextWrapping="Wrap" Margin="0,5,0,0" FontSize="11" Foreground="#8BABCA"/></StackPanel>
     <StackPanel>
      <StackPanel Orientation="Horizontal" Margin="12,2,0,20">
       <Viewbox Width="25" Height="29"><Canvas Width="24" Height="27"><Path Data="M12,1 L22,5 L22,12 Q21,21 12,26 Q3,21 2,12 L2,5Z" Fill="#174D62" Stroke="#5DE4C8" StrokeThickness="2"/><Path Data="M7,13 L10,16 L17,9" Stroke="White" StrokeThickness="2.2"/></Canvas></Viewbox>
@@ -51,6 +51,7 @@
      <RadioButton Name="Imported" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE8B7;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="직접 등록"/></StackPanel></RadioButton>
      <RadioButton Name="Trusted" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE73E;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="신뢰 IP"/></StackPanel></RadioButton>
      <TextBlock Text="시스템" FontSize="12" Foreground="#91ACC7" Margin="14,19,0,7"/>
+     <RadioButton Name="Traffic" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE9D9;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="부하 감시"/></StackPanel></RadioButton>
      <RadioButton Name="Checks" GroupName="nav" Style="{StaticResource Tab}" ><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" FontWeight="Normal" Text="&#xE9D5;" Margin="0,3,12,0" FontSize="15"/><TextBlock Text="동작 점검"/></StackPanel></RadioButton>
     </StackPanel>
    </DockPanel>
@@ -66,6 +67,29 @@
    </DockPanel>
    <Border Name="Alert" Grid.Row="1" Background="#FFECCF" CornerRadius="7" Visibility="Collapsed" Padding="13,8" Margin="0,0,0,10"><TextBlock Name="AlertMsg" Foreground="#834B02" TextWrapping="Wrap" FontSize="13"/></Border>
    <Border Grid.Row="2" Name="Pending" Visibility="Collapsed" Margin="0,0,0,10" Padding="10,5" Background="#FFE2D9" CornerRadius="7"><DockPanel><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Undo" Content="되돌리기" /><Button Style="{StaticResource Btn}" Margin="4,2" Padding="12,9" Name="Keep" Content="변경 유지" Background="#205BC6" Foreground="White"/></StackPanel><TextBlock Name="Rollback" Foreground="#8A331A" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel></Border>
+   <Grid Grid.Row="3" Margin="0,0,0,13" Name="LoadCards" Visibility="Collapsed">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Style="{StaticResource Tile}" Grid.Column="0" Margin="0,0,5,0"><StackPanel>
+     <TextBlock Style="{StaticResource Caption}" Text="TCP 수신 연결"/>
+     <TextBlock Name="TcpRate" Foreground="#235CBD" Style="{StaticResource Metric}" FontSize="19" Text="—" TextTrimming="CharacterEllipsis"/>
+     <TextBlock Style="{StaticResource Caption}" Name="TcpSample"/>
+    </StackPanel></Border>
+    <Border Style="{StaticResource Tile}" Grid.Column="1" Margin="5,0,5,0"><StackPanel>
+     <TextBlock Style="{StaticResource Caption}" Text="UDP 수신 데이터그램"/>
+     <TextBlock Name="UdpRate" Foreground="#235CBD" Style="{StaticResource Metric}" FontSize="19" Text="—" TextTrimming="CharacterEllipsis"/>
+     <TextBlock Style="{StaticResource Caption}" Name="UdpSample"/>
+    </StackPanel></Border>
+    <Border Style="{StaticResource Tile}" Grid.Column="2" Margin="5,0,5,0"><StackPanel>
+     <TextBlock Style="{StaticResource Caption}" Text="수신 트래픽"/>
+     <TextBlock Name="RxRate" Foreground="#087768" Style="{StaticResource Metric}" FontSize="19" Text="—" TextTrimming="CharacterEllipsis"/>
+     <TextBlock Style="{StaticResource Caption}" Text="어댑터 합계"/>
+    </StackPanel></Border>
+    <Border Style="{StaticResource Tile}" Grid.Column="3" Margin="5,0,0,0"><StackPanel>
+     <TextBlock Style="{StaticResource Caption}" Text="송신 트래픽"/>
+     <TextBlock Name="TxRate" Foreground="#087768" Style="{StaticResource Metric}" FontSize="19" Text="—" TextTrimming="CharacterEllipsis"/>
+     <TextBlock Style="{StaticResource Caption}" Text="어댑터 합계"/>
+    </StackPanel></Border>
+   </Grid>
    <Grid Grid.Row="3" Margin="0,0,0,13" Name="Cards">
     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
     <Border Style="{StaticResource Tile}" Grid.Column="0" Margin="0,0,6,0"><StackPanel><TextBlock Style="{StaticResource Caption}" Text="RDP 자동  ·  영구 차단"/><TextBlock Name="Auto" Foreground="#235CBD" Style="{StaticResource Metric}" Text="—"/><TextBlock Style="{StaticResource Caption}" Name="PolicyNote" Text="—" TextTrimming="CharacterEllipsis"/></StackPanel></Border>

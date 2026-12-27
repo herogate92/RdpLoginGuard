@@ -20,7 +20,7 @@ sealed class History {
     public long Last;
     public readonly Queue<long> Times = new Queue<long>();
 }
-sealed class Guard {
+sealed partial class Guard {
     const string Channel = "Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational";
     const string Condition = "System[Provider[@Name='Microsoft-Windows-RemoteDesktopServices-RdpCoreTS'] and (EventID=140)]";
     const string Filter = "*[" + Condition + "]";
@@ -78,40 +78,34 @@ sealed class Guard {
         } else return null;
         return ip.ToString();
     }
-    void Log(string s) {
-        if (testing) return;
-        try {
-            if (File.Exists(LogFile) && new FileInfo(LogFile).Length>4194304) {
-                string previous=LogFile+".1";
-                if(File.Exists(previous)) File.Delete(previous);
-                File.Move(LogFile,previous);
-            }
-            File.AppendAllText(LogFile,Stamp(Now())+"\t"+s.Replace('\n',' ').Replace('\r',' ') + Environment.NewLine);
-            string[] entry=s.Split('\t');
-            if(entry.Length>=2 && (entry[0]=="PERMANENT"||entry[0]=="UNPIN"||entry[0]=="BAN"||entry[0]=="EXPIRE"||entry[0]=="RELEASE") && Source(entry[1])==entry[1]){
-                string file=Path.Combine(View,"history.tsv");
-                var lines=File.Exists(file)?File.ReadAllLines(file).Reverse().Take(199).Reverse():Enumerable.Empty<string>();
-                WriteFile(file,String.Join("\n",lines.Concat(new string[]{Stamp(Now())+"\t"+s}).ToArray()));
-            }
-        } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
     void Failure(string value,long when) {
         string addr=Source(value);
         if (addr==null || policyFault || trusted.Contains(addr)) return;
         History h;
-        if(!ips.TryGetValue(addr,out h)) { h=new History(); ips.Add(addr,h); }
+        if(!ips.TryGetValue(addr,out h)) {
+            if(pendingSlots>=PendingLimit || ips.Count>=MaxRows+PendingLimit){full=true;rejected++;return;}
+            h=new History(); ips.Add(addr,h);
+        }
         if (when<=h.Until || when<=h.Last) return;
         if (h.Level>0 && when>h.Until+Forget) { h.Level=0; h.Until=0; h.Last=0; }
         while(h.Times.Count>0 && h.Times.Peek()<when-Window) h.Times.Dequeue();
+        if(batchActive>=0 && h.Times.Count==0){
+            if(pendingSlots>=PendingLimit){full=true;rejected++;return;}
+            pendingSlots++;
+        }
         h.Times.Enqueue(when);
         if(h.Times.Count<3) return;
-        if(ips.Count>=MaxActive && ips.Values.Count(x=>x.Until>when)>=MaxActive) { full=true; h.Times.Clear(); return; }
+        if(batchActive>=0)pendingSlots--;
+        if((batchActive>=0?batchActive:ips.Values.Count(x=>x.Last>0 && x.Until>when))>=MaxActive) {
+            full=true;rejected++;h.Times.Clear();return;
+        }
+        if(batchActive>=0)batchActive++;
         h.Level=Math.Min(3,h.Level+1);
         h.Last=when;
         h.Until=when+TimeSpan.TicksPerHour*(h.Level==1?1:(h.Level==2?24:168));
         h.Times.Clear();
         changed=true;
-        Log("BAN\t"+addr+"\tlevel="+h.Level+"\tuntil="+Stamp(h.Until));
+        QueueEntry("BAN\t"+addr+"\tlevel="+h.Level+"\tuntil="+Stamp(h.Until));
     }
     void Expire(long now) {
         foreach(var p in ips.ToArray()) {
@@ -119,7 +113,7 @@ sealed class Guard {
             if(h.Level==4) continue;
             while(h.Times.Count>0 && h.Times.Peek()<now-Window) h.Times.Dequeue();
             if (h.Until>0 && h.Until<=now && h.Last>0) {
-                Log("EXPIRE\t"+p.Key);
+                QueueEntry("EXPIRE\t"+p.Key);
                 h.Last=0;
                 changed=true;
             }
@@ -177,7 +171,12 @@ sealed class Guard {
     void Load(long now) {
         ips.Clear(); changed=false; malformed=false;
         if(!File.Exists(State)) return;
-        foreach(string line in File.ReadAllLines(State)){
+        if(new FileInfo(State).Length>MaxStateBytes)throw new InvalidDataException("State size limit");
+        foreach(string line in File.ReadLines(State)){
+            if(ips.Count>=MaxRows+512){
+                Expire(now);CompactState(now);
+                if(ips.Count>MaxRows)throw new InvalidDataException("Too many active decisions");
+            }
             if(!AddRow(line,now)){ malformed=true; changed=true; }
         }
         if(malformed) {
@@ -331,34 +330,6 @@ sealed class Guard {
     }
 
 
-    // A bounded re-read allows a restart to reuse the pending minute without duplicating failures.
-    List<Tuple<long,string>> ReadRecent(long now) {
-        var spec=new EventLogQuery(Channel,PathType.LogName,"*["+Condition+" and System[TimeCreated[timediff(@SystemTime) <= 70000]]]");
-        spec.ReverseDirection=true;
-        var batch=new List<Tuple<long,string>>();
-        var seen=new HashSet<long>();
-        long latest=0;
-        using(var reader=new EventLogReader(spec)){
-            while(true){
-                using(EventRecord e=reader.ReadEvent()){
-                    if(e==null)break;
-                    long id=e.RecordId.GetValueOrDefault();
-                    if(!seen.Add(id)||!e.TimeCreated.HasValue)continue;
-                    long stamp=e.TimeCreated.Value.ToUniversalTime().Ticks;
-                    if(stamp<started || stamp<now-Window || stamp>now+Sec)continue;
-                    if(latest==0){latest=id;if(latest<lastSeen)lastSeen=0;}
-                    if(id>lastSeen)scanned++;
-                    string addr=Address(e);
-                    if(addr==null)throw new InvalidDataException("Unrecognized RDP 140 schema");
-                    batch.Add(Tuple.Create(stamp,addr));
-                    if(batch.Count>=20000){full=true;break;}
-                }
-            }
-        }
-        batch.Reverse();
-        if(latest>0)lastSeen=latest;
-        return batch;
-    }
     static string Compact(long now,IEnumerable<KeyValuePair<string,History>> entries) {
         var b=new StringBuilder();
         b.AppendLine(now.ToString(CultureInfo.InvariantCulture));
@@ -371,13 +342,18 @@ sealed class Guard {
     }
     void Reconcile(long now,bool force) {
         Expire(now);
+        CompactState(now);
         bool audit=force || changed || lastCheck==0 || now-lastCheck>=15*Sec || lastCheck>now;
         if(!audit)return;
         // Commit to disk before applying a new ban. Cleanup must still run if saving an expiry fails.
         if(changed) {
             try {Save();}
-            catch {if(File.Exists(State)) {Load(now);Apply(Active(now));}throw;}
+            catch {
+                journal.Clear();recent.Clear();
+                if(File.Exists(State)) {Load(now);Apply(Active(now));}throw;
+            }
         }
+        FlushLog();
         string[] list=Active(now);
         Apply(list);
         WriteFile(Path.Combine(View,"active.tsv"),Compact(now,ips));
@@ -408,7 +384,7 @@ sealed class Guard {
         string mode=watcher!=null && !WatcherFailed?"event+poll":"poll";
         string status="UTC="+Stamp(now)+"\r\nLastReadUTC="+Stamp(now)+
         "\r\nMode="+mode+"\r\nRdpFailuresSinceStart="+scanned+
-        "\r\nActiveBans="+Active(now).Length+"\r\nHealth="+health+"\r\n";
+        "\r\nActiveBans="+Active(now).Length+"\r\nHealth="+health+"\r\n"+Metrics(now);
         WriteFile(Status,status);
         WriteFile(Path.Combine(View,"health.txt"),status);
     }
@@ -420,7 +396,7 @@ sealed class Guard {
                 started=init;WriteFile(epochFile,started.ToString(CultureInfo.InvariantCulture));
             }
             ThreatFeed.Start();
-            Log("START\tRDP v1.3.1\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
+            Log("START\tRDP v1.4.0\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
             int failures=0;
             long lastHealth=0;
             while(true){
@@ -429,27 +405,35 @@ sealed class Guard {
                     if(started>before)started=before;
                     Subscribe(before);
                     full=false;
+                    var duration=System.Diagnostics.Stopwatch.StartNew();
                     var batch=ReadRecent(before);
+                    readMs=duration.ElapsedMilliseconds;
+                    gateMs=applyMs=0;
                     long now=Now();
-                    // No event or pending expiration: keep polling, but defer adapter,
-                    // file and policy inspection until the next full reconciliation.
                     if(batch.Count>0 || failures>0 || lastCheck==0 || now<lastCheck ||
-                       now>=nextExpiry || now-lastCheck>=15*Sec || WatcherFailed)
-                    using(Transaction()){
-                        RefreshLocal();
-                        now=Now();
-                        Load(now);
-                        Expire(now);
-                        foreach(var e in batch) if(e.Item1>=now-Window && e.Item1<=now)Failure(e.Item2,e.Item1);
-                        Reconcile(now,failures>0 || now>=nextExpiry);
+                       now>=nextExpiry || now-lastCheck>=15*Sec || WatcherFailed){
+                        duration.Restart();
+                        using(Transaction()){
+                            gateMs=duration.ElapsedMilliseconds;duration.Restart();
+                            RefreshLocal();
+                            now=Now();
+                            Load(now);
+                            Expire(now);
+                            Consume(batch,now,failures>0 || now>=nextExpiry);
+                        }
+                        applyMs=duration.ElapsedMilliseconds;
                     }
-                    if(failures!=0 || now-lastHealth>=15*Sec || lastHealth>now || full){
+                    now=Now();
+                    bool wasPressure=underPressure;
+                    CommitSlice(batch,now);
+                    if(failures!=0 || now-lastHealth>=15*Sec || lastHealth>now || wasPressure!=underPressure ||
+                       (full && now-lastHealth>=5*Sec)){
                         Heartbeat(now,full?"capacity":PortHealth());
                         lastHealth=now;
                     }
                     failures=0;
                     Wake.WaitOne(watcher!=null && !WatcherFailed?4000:1000);
-                    Thread.Sleep(150);
+                    Thread.Sleep(underPressure?1000:200);
                 } catch(Exception ex) {
                     if(++failures==1 || failures%10==0)Log("RETRY\t"+ex.GetType().Name+" "+ex.Message);
                     if(failures>=30)throw;
@@ -580,6 +564,7 @@ sealed class Guard {
             }
             if(args.Length!=1 || !WindowsIdentity.GetCurrent().IsSystem) return 3;
             if(args[0]=="--monitor")return new Guard().Run();
+            if(args[0]=="--watchdog")return Watchdog.Run(Root);
             if(args[0]=="--expire"){
                 try{return new Guard().Maintenance(false,null,0);}
                 finally{ThreatFeed.Sweep();}

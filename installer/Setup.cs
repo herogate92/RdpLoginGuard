@@ -13,8 +13,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("RdpLoginGuard Setup")]
 [assembly: AssemblyProduct("RdpLoginGuard")]
 [assembly: AssemblyCompany("RdpLoginGuard contributors")]
-[assembly: AssemblyVersion("1.3.1.0")]
-[assembly: AssemblyFileVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 
 internal sealed class Setup : Form {
     const string Title = "RdpLoginGuard";
@@ -80,7 +80,7 @@ internal sealed class Setup : Form {
             lan.TextChanged += delegate { confirm.Checked = false; };
             Controls.Add(lan);
             Line("목록에서 선택하거나 사설 IPv4 대역을 입력하세요.   예) 10.77.42.0/24",252,28,14,false,Color.SlateGray);
-            Line("로그인 감시와 만료 정리를 등록합니다. 계정 정책과 공유기 설정은 유지됩니다.",282,27,14,false,Ink);
+            Line("감시·정리·복구를 등록합니다. 계정 정책과 공유기 설정은 유지됩니다.",282,27,14,false,Ink);
             useFeed.Text="IPsum 선제 차단 사용  ·  GitHub에서 IPv4 목록 자동 갱신 (RDP 전용)";
             useFeed.Bounds=new Rectangle(35,313,550,32);
             useFeed.CheckedChanged+=delegate {confirm.Checked=false;};
@@ -89,7 +89,7 @@ internal sealed class Setup : Form {
         } else {
             Line("제거하기 전에 RdpLoginGuard 관리 화면을 닫아 주세요.",110,52,16,false,Ink);
             Line("제거할 항목",174,28,16,true,Ink);
-            Line("•  로그인 감시와 만료 정리 작업\n•  이 프로그램이 만든 자동·영구·선제 차단 규칙\n•  프로그램 파일, 내부망 설정, 차단 이력과 시작 메뉴 바로 가기",211,82,15,false,Ink);
+            Line("•  로그인 감시, 만료 정리와 독립 복구 작업\n•  이 프로그램이 만든 자동·영구·선제 차단 규칙\n•  프로그램 파일, 내부망 설정, 차단 이력과 시작 메뉴 바로 가기",211,82,15,false,Ink);
             Line("수동 차단 규칙과 Windows 이벤트 로그는 유지됩니다.\n일부 파일은 PC를 다시 시작할 때 삭제됩니다.",296,54,15,false,Ink);
             confirm.Text = "자동·영구·선제 차단이 해제되고 프로그램의 로컬 기록이 삭제됨을 이해했습니다.";
         }
@@ -128,7 +128,7 @@ internal sealed class Setup : Form {
             });
             string message = removing
                 ? "RdpLoginGuard를 제거했습니다."+(reboot ? "\n남은 파일을 삭제하려면 PC를 다시 시작하세요." : "")
-                : "감시와 만료 정리 작업이 시작되었습니다.\n\n자동 차단 예외    "+network.Cidr+
+                : "감시, 만료 정리와 독립 복구 작업이 시작되었습니다.\n\n자동 차단 예외    "+network.Cidr+
                   "\n시작 메뉴에서 RdpLoginGuard를 열어 ‘동작 점검’을 확인하세요.";
             MessageBox.Show(this,message,Title,MessageBoxButtons.OK,MessageBoxIcon.Information);
             result = 0;

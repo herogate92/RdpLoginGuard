@@ -43,7 +43,7 @@ internal static class ThreatFeed {
     static byte[] Download(string url){
         ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
         var req=(HttpWebRequest)WebRequest.Create(url);
-        req.Method="GET";req.UserAgent="RdpLoginGuard/1.3.1";
+        req.Method="GET";req.UserAgent="RdpLoginGuard/1.4.0";
         req.AllowAutoRedirect=false;req.UseDefaultCredentials=false;req.Proxy=null;
         req.Timeout=12000;req.ReadWriteTimeout=10000;
         var timer=System.Diagnostics.Stopwatch.StartNew();

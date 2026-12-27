@@ -38,8 +38,14 @@ function Save-Source([string]$file,[string]$contents) {
 }
 function Invoke-GuardCompiler([string[]]$CompilerOptions) {
     $shared = @((Join-Path $PSScriptRoot 'src\Firewall.cs'),(Join-Path $PSScriptRoot 'src\TrustedLan.cs'),(Join-Path $PSScriptRoot 'src\FeedRules.cs'),(Join-Path $PSScriptRoot 'src\Profile.cs'),(Join-Path $PSScriptRoot 'src\Input.cs'))
-    if ($CompilerOptions -contains 'Panel.cs') { $shared += (Join-Path $PSScriptRoot 'src\FeedPanel.cs'); $shared += (Join-Path $PSScriptRoot 'src\Dialogs.cs') }
-    else { $shared += (Join-Path $PSScriptRoot 'src\ThreatFeed.cs') }
+    if ($CompilerOptions -contains 'Panel.cs') { $shared += (Join-Path $PSScriptRoot 'src\TrafficPanel.cs'); $shared += (Join-Path $PSScriptRoot 'src\FeedPanel.cs'); $shared += (Join-Path $PSScriptRoot 'src\Dialogs.cs') }
+    else {
+        $shared += (Join-Path $PSScriptRoot 'src\ThreatFeed.cs')
+        if ($CompilerOptions -notcontains '/out:FeedTests.exe') {
+            $shared += (Join-Path $PSScriptRoot 'src\Resilience.cs')
+            $shared += (Join-Path $PSScriptRoot 'src\Watchdog.cs')
+        }
+    }
     & $csc /nologo /optimize+ /platform:x64 /r:System.Runtime.Serialization.dll @CompilerOptions @shared
     if($LASTEXITCODE -ne 0){throw 'C# compilation failed'}
 }
@@ -63,6 +69,13 @@ try {
         $test=$guard.Substring(0,$left)+'    static string[] observed; static void Apply(string[] addresses){observed=addresses;}'+$guard.Substring($right,$main-$right)
         Save-Source 'Recovery.cs' ($test+(Expand-GuardSource 'tests\Recovery.cs.in'))
         Invoke-GuardCompiler @('/target:exe','/out:RecoveryTests.exe','Recovery.cs')
+        $load=$guard.Substring(0,$main)
+        $load=$load.Replace('item=Firewall.NewRule();','item=new MockRule();')
+        $load=$load.Replace('policy=Firewall.Open();','applications++;').Replace('rules=policy.Rules;','rules=MockRules.Instance;')
+        $load=$load.Replace('try { Rule(rules,protocol,addresses);','try { if(failNextTcp && protocol==6){failNextTcp=false;throw new IOException();} Rule(rules,protocol,addresses);')
+        if($load -match 'Firewall\.Open\(|Firewall\.NewRule\(' -or !$load.Contains('MockRules.Instance')){throw 'Unisolated load test'}
+        Save-Source 'LoadTests.cs' ($load+(Expand-GuardSource 'tests\LoadTests.cs.in'))
+        Invoke-GuardCompiler @('/define:LIST_TEST','/main:Guard','/target:exe','/out:LoadTests.exe','LoadTests.cs',(Join-Path $PSScriptRoot 'tests\FeedTests.cs'))
     }
     Write-Output "Built in $Output"
 }finally{Pop-Location}

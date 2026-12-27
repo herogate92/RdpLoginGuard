@@ -79,6 +79,7 @@ sealed partial class AppView {
     static void ReadGuard(Sample s,DateTime now) {
         try{
             var health=Lines("health.txt").Select(x=>x.Split('=')).ToDictionary(x=>x[0],x=>x[1]);
+            LoadData(s,health);
             double seconds=(now-Parse(health["LastReadUTC"])).TotalSeconds;
             s.Healthy=seconds>=-1 && seconds<=55 && health["Health"]=="ok";
             string mode=health["Mode"]=="poll"?"주기 조회":"이벤트 알림 및 주기 조회";
@@ -194,12 +195,24 @@ sealed partial class AppView {
             s.Recent.Add(new Item(pair.Key,times.Count.ToString("N0")+"회",LocalTime(times.First()),LocalTime(times.Last()),type));
         }
     }
-    static Sample Read(){
+    static Sample ReadState(){
         var s=new Sample();DateTime now=DateTime.UtcNow;
         try{s.Port=RdpPort.Resolve(Base,false);}catch{s.Alerts.Add("RDP 포트를 읽지 못했습니다.");}
         try{ReadGuard(s,now);}catch{s.CanSee=false;s.Alerts.Add("이 계정에서 차단 목록을 읽지 못했습니다.");}
         try{ReadFeed(s);}catch{s.FeedState="조회 실패";s.FeedInfo="선제 차단 설정을 확인하세요.";}
         try{ReadFirewall(s);}catch{s.Alerts.Add("방화벽 규칙을 대조하지 못했습니다.");}
+        return s;
+    }
+    static Sample Read(){
+        var s=ReadState();
+        if(!s.CanSee || !s.ListMatch || !s.FWOk){
+            // A two-step firewall update can overlap a view read. Re-read
+            // everything once, never carry a previous successful result forward.
+            System.Threading.Thread.Sleep(1200);
+            s=ReadState();
+        }
+        DateTime now=DateTime.UtcNow;
+        ReadWatchdog(s,now);
         try{ReadPolicy(s);}catch{s.Alerts.Add("계정 잠금 정책을 확인하지 못했습니다.");}
         try{ReadRecent(s,now);}catch{s.Alerts.Add("RDP 로그인 실패 기록을 읽을 수 없습니다.");}
         try{
@@ -223,7 +236,7 @@ sealed partial class AppView {
         for(int i=0;i<headers.Length;i++){
             var col=new DataGridTextColumn{Header=headers[i],Binding=new Binding("ABCDE"[i].ToString()),Width=new DataGridLength(sizes[i],DataGridLengthUnitType.Star)};
             if(i==0){
-                if(current!=3)col.FontFamily=new FontFamily("Consolas, Malgun Gothic");
+                if(current!=3 && current!=8)col.FontFamily=new FontFamily("Consolas, Malgun Gothic");
                 col.FontSize=14;
             }
             table.Columns.Add(col);
@@ -267,10 +280,15 @@ sealed partial class AppView {
                 if(reset)Columns(new[]{"공인 IPv4","적용 대상","처리 방식"},new double[]{1,1.35,1.45});
                 rows=s.Trusted;help="신뢰 IP는 이 프로그램에서 관리하는 모든 IP 차단에서 제외됩니다.";
                 note="기존 차단 기록은 보존됩니다. 신뢰 해제 시 유효한 차단이 다시 적용됩니다.";empty="고정된 관리용 공인 IPv4를 등록할 수 있습니다.";break;
+            case 8:
+                if(reset)Columns(new[]{"관측 항목","현재 값","설명"},new double[]{1.28,1.14,2.88});
+                rows=s.LoadRows;help="이 PC 전체의 수신 TCP 연결과 UDP 데이터그램입니다. 네트워크 수치로 IP를 차단하지 않습니다.";
+                note="누적값은 감시 시작 이후 기준입니다. 가상 어댑터의 트래픽이 중복 집계될 수 있습니다.";
+                empty="감시 작업의 첫 측정값을 기다립니다.";break;
             default:
                 if(reset)Columns(new string[]{"점검 항목","상태","세부 정보"},new double[]{1.25,1,3.25});
                 rows=s.Checks;help="감시 작업과 별도로 만료 정리 작업이 1분마다 실행됩니다.";
-                note="두 작업이 모두 지연되면 집에서 직접 접속해 작업 스케줄러를 확인하세요.";
+                note="감시와 정리가 모두 지연되면 집에서 직접 접속해 작업 스케줄러를 확인하세요.";
                 empty="점검 중입니다.";break;
         }
         FormatPage(s,n,ref rows,help,note,empty);
@@ -374,7 +392,7 @@ sealed partial class AppView {
         Text("LanFooter","내부망 예외\n"+Lan.Cidr);
         w.Width=Math.Min(w.Width,SystemParameters.WorkArea.Width-20);w.Height=Math.Min(w.Height,SystemParameters.WorkArea.Height-16);
         table=Find<DataGrid>("Table");
-        int k=0;foreach(string name in new[]{"Blocked","Recent","History","Checks","Proactive","Imported","Trusted","Home"}) {
+        int k=0;foreach(string name in new[]{"Blocked","Recent","History","Checks","Proactive","Imported","Trusted","Home","Traffic"}) {
             int n=k++;Find<RadioButton>(name).Checked+=(a,b)=>SelectTab(n);
         }
         SetupFeedBar();
@@ -412,6 +430,8 @@ sealed partial class AppView {
         s.Config.Batches.Add(new Batch{Name="목록 01",Scope="tcp:80,443"});
         s.Imports.Add(new Item("198.51.100.5","목록 01","TCP 80,443","기한 없음","차단 대상"));
         s.TargetCount=4;s.Checked="20:20:15";
+        LoadData(s,new Dictionary<string,string>{{"Pressure","off"},{"Network","ok"},{"Traffic","ok"},{"SampleSec","16.4"},{"TcpRate","3.2"},{"UdpRate","18.7"},{"RxMbps","12.64"},{"TxMbps","0.87"},{"Pending","3"},{"ActiveBans","2"},{"Batch","6"},{"LargestBatch","42"},{"Truncated","0"},{"Rejected","0"},{"Pruned","0"},{"ReadMs","2"},{"LockMs","0"},{"ApplyMs","46"},{"LagMs","83"}});
+        s.LoadRows.Insert(0,new Item("독립 감시","정상","예약 작업을 1분마다 확인  ·  복구 요청 0회"));
         Show(s);table.SelectedIndex=0;
         var search=Find<TextBox>("Search");
         search.Text="192.0.2.";
@@ -427,7 +447,7 @@ sealed partial class AppView {
         preview.Box.Close();
         scopeDialog.Box.Close();
         var view=(Grid)w.Content;view.Background=w.Background;
-        string[] pages={"Home","Checks","Proactive","Imported","Blocked","Recent","History","Trusted"};
+        string[] pages={"Home","Checks","Proactive","Imported","Blocked","Recent","History","Trusted","Traffic"};
         for(int i=0;i<pages.Length;i++){
             Find<RadioButton>(pages[i]).IsChecked=true;
             if(Find<TextBlock>("PageTitle").Text!=Titles[current])throw new Exception("Navigation");

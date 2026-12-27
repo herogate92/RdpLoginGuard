@@ -90,6 +90,7 @@ sealed partial class AppView {
                 if(r==null?want:!want || !plan.Correct(r))good=false;
             }finally{Firewall.Free(r);}
         }
+        s.ListMatch=good;
         if(!good)s.Alerts.Add("직접 등록·외부 목록과 방화벽을 확인하세요.");
         s.Check("목록 차단 규칙",good?"일치":"확인 필요","예상 규칙 "+expected.Count+"개   ·   IPsum "+s.FeedState);
     }
@@ -119,11 +120,12 @@ sealed partial class AppView {
             graph.Children.Add(slot);
         }
     }
-    static readonly string[] Titles={"RDP 차단","로그인 실패","차단 이력","동작 점검","외부 목록","직접 등록","신뢰 IP","대시보드"};
+    static readonly string[] Titles={"RDP 차단","로그인 실패","차단 이력","동작 점검","외부 목록","직접 등록","신뢰 IP","대시보드","부하 감시"};
     void FormatPage(Sample s,int n,ref List<Item> rows,string help,string note,string empty){
         string q=Find<TextBox>("Search").Text.Trim();
         if(q!="")rows=rows.Where(x=>new[]{x.A,x.B,x.C,x.D,x.E}.Any(y=>y!=null && y.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)).ToList();
         Text("PageTitle",Titles[n]);
+        RenderTraffic(s,n);
         Text("Heading",(n==7?"최근 로그인 실패":Titles[n])+"    "+rows.Count.ToString("N0"));
         Text("Help",n==7?"최근 24시간의 RDP 인증 실패를 IP별로 표시합니다. 행을 더블클릭하면 상세 정보를 볼 수 있습니다.":help);
         Text("Note",note);
@@ -132,14 +134,14 @@ sealed partial class AppView {
         Find<Grid>("Cards").Visibility=n==7?Visibility.Visible:Visibility.Collapsed;
         Find<Border>("Chart").Visibility=n==7?Visibility.Visible:Visibility.Collapsed;
         string actions=new[]{"Permanent Release AddTrust","Permanent AddTrust","","","Configure FeedUpdate FeedOff AddTrust Export",
-            "Import DeleteBatch AddTrust Export","AddTrust RemoveTrust Export",""}[n];
+            "Import DeleteBatch AddTrust Export","AddTrust RemoveTrust Export","",""}[n];
         var bar=Find<WrapPanel>("ActionBar");
         bar.Visibility=actions==""?Visibility.Collapsed:Visibility.Visible;
         foreach(Button b in bar.Children)b.Visibility=actions.Split(' ').Contains(b.Name)?Visibility.Visible:Visibility.Collapsed;
     }
     string Selected(){
         var row=table.SelectedItem as Item;
-        return row==null || current==3?"":current==2?row.B:row.A;
+        return row==null || current==3 || current==8?"":current==2?row.B:row.A;
     }
     void StateButtons(Item entry){
         bool known=!working && last!=null && last.FeedKnown;

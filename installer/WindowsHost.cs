@@ -14,10 +14,10 @@ using System.Threading;
 using Microsoft.Win32;
 
 internal sealed class WindowsHost {
-    internal const string Version = "1.3.1";
+    internal const string Version = "1.4.0";
     internal const string Root = @"C:\Program Files\RdpLoginGuard";
     const string Product = "RdpLoginGuard";
-    const string Monitor = Product, Expiry = Product + "Expiry";
+    const string Monitor = Product, Expiry = Product + "Expiry", Watch = Product + "Watchdog";
     const string Guard = "RdpLoginGuard.exe", Cleaner = "RdpGuardExpiry.exe";
     const string Panel = "RdpGuardPanel.exe", Remove = "Uninstall.exe";
     const string RegPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + Product;
@@ -28,13 +28,13 @@ internal sealed class WindowsHost {
     const string UninstallLine = "\""+Root+"\\"+Remove+"\" --uninstall";
     static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(
         Environment.SpecialFolder.CommonPrograms), Product+".lnk");
-    static readonly string[] Tasks = { Monitor, Expiry };
+    static readonly string[] Tasks = { Monitor, Expiry, Watch };
     static readonly string[] DataFiles = {
         "activity.log", "activity.log.1", "bans.tsv", "bans.tsv.invalid",
-        "enabled-utc.txt", "running.lock", "status.txt", "update.lock"
+        "watchdog.state", "enabled-utc.txt", "running.lock", "status.txt", "update.lock"
     };
     static readonly string[] ViewFiles = {
-        "rdp.port", "active.tsv", "health.txt", "cleanup.txt", "state-warning.txt", "history.tsv"
+        "watchdog.txt", "rdp.port", "active.tsv", "health.txt", "cleanup.txt", "state-warning.txt", "history.tsv"
     };
     readonly dynamic service, folder, firewall;
     internal WindowsHost() {
@@ -82,7 +82,7 @@ internal sealed class WindowsHost {
         }
     }
     static string TaskPath(string name) { return At(name == Monitor ? Guard : Cleaner); }
-    static string Arguments(string name) { return name == Monitor ? "--monitor" : "--expire"; }
+    static string Arguments(string name) { return name == Monitor ? "--monitor" : name == Watch ? "--watchdog" : "--expire"; }
     static void CheckTask(dynamic task, string name) {
         dynamic actions = task.Definition.Actions;
         if ((int)actions.Count != 1 || (int)actions.Item(1).Type != 0 ||
@@ -134,7 +134,7 @@ internal sealed class WindowsHost {
     void AddTask(string name) {
         bool longRunning = name == Monitor;
         dynamic def = service.NewTask(0);
-        def.RegistrationInfo.Description = longRunning ? "RdpLoginGuard 로그인 실패 감시" : "RdpLoginGuard 만료 차단 정리";
+        def.RegistrationInfo.Description = longRunning ? "RdpLoginGuard 로그인 실패 감시" : name == Watch ? "RdpLoginGuard 감시 상태 확인 및 복구" : "RdpLoginGuard 만료 차단 정리";
         def.Principal.UserId = "SYSTEM";
         def.Principal.LogonType = 5; // TASK_LOGON_SERVICE_ACCOUNT
         def.Principal.RunLevel = 1;
@@ -159,10 +159,11 @@ internal sealed class WindowsHost {
     void StartAndCheck() {
         folder.GetTask(Expiry).Run(null);
         folder.GetTask(Monitor).Run(null);
+        folder.GetTask(Watch).Run(null);
         for (int i=0;i<100;i++) {
             Thread.Sleep(250);
             string health = At(@"View\health.txt");
-            if (File.Exists(At(@"View\cleanup.txt")) && File.Exists(At(Path.Combine("View",FeedRules.ViewFile))) && File.Exists(health) &&
+            if (File.Exists(At(@"View\watchdog.txt")) && File.ReadAllLines(At(@"View\watchdog.txt")).Any(x=>x=="State=ok" || x=="State=waiting") && File.Exists(At(@"View\cleanup.txt")) && File.Exists(At(Path.Combine("View",FeedRules.ViewFile))) && File.Exists(health) &&
                 File.ReadAllLines(health).Contains("Health=ok") && (int)folder.GetTask(Monitor).State == 4)
                 return;
         }
@@ -203,13 +204,13 @@ internal sealed class WindowsHost {
     }
     void Retire(int count, bool started) {
         VerifyDirectories();
-        // Check all names and targets before stopping either task.
+        // Check all targets before stopping the watchdog, expiry task and monitor.
         foreach (string name in Tasks.Take(count)) {
             dynamic existing = Lookup(() => folder.GetTask(name));
             if (existing != null) CheckTask(existing,name);
         }
         if (started) CheckRules(false,false);
-        foreach (string name in Tasks.Take(count)) {
+        foreach (string name in Tasks.Take(count).Reverse()) {
             dynamic task = Lookup(() => folder.GetTask(name));
             if (task == null) continue;
             CheckTask(task,name);
