@@ -79,9 +79,9 @@ sealed partial class AppView {
     static void ReadGuard(Sample s,DateTime now) {
         try{
             var health=Lines("health.txt").Select(x=>x.Split('=')).ToDictionary(x=>x[0],x=>x[1]);
-            LoadData(s,health);
             double seconds=(now-Parse(health["LastReadUTC"])).TotalSeconds;
             s.Healthy=seconds>=-1 && seconds<=55 && health["Health"]=="ok";
+            LoadData(s,health);
             string mode=health["Mode"]=="poll"?"주기 조회":"이벤트 알림 및 주기 조회";
             int configured=RdpPort.Configured();
             bool live=RdpPort.Listening(s.Port);
@@ -430,7 +430,7 @@ sealed partial class AppView {
         s.Config.Batches.Add(new Batch{Name="목록 01",Scope="tcp:80,443"});
         s.Imports.Add(new Item("198.51.100.5","목록 01","TCP 80,443","기한 없음","차단 대상"));
         s.TargetCount=4;s.Checked="20:20:15";
-        LoadData(s,new Dictionary<string,string>{{"Pressure","off"},{"Network","ok"},{"Traffic","ok"},{"SampleSec","16.4"},{"TcpRate","3.2"},{"UdpRate","18.7"},{"RxMbps","12.64"},{"TxMbps","0.87"},{"Pending","3"},{"ActiveBans","2"},{"Batch","6"},{"LargestBatch","42"},{"Truncated","0"},{"Rejected","0"},{"Pruned","0"},{"ReadMs","2"},{"LockMs","0"},{"ApplyMs","46"},{"LagMs","83"}});
+        LoadData(s,new Dictionary<string,string>{{"Pressure","off"},{"SystemCpu","84"},{"CpuPacing","slow"},{"Network","ok"},{"Traffic","ok"},{"SampleSec","16.4"},{"TcpRate","3.2"},{"UdpRate","18.7"},{"RxMbps","12.64"},{"TxMbps","0.87"},{"Pending","3"},{"ActiveBans","2"},{"Batch","6"},{"LargestBatch","42"},{"Truncated","0"},{"Rejected","0"},{"Pruned","0"},{"ReadMs","2"},{"LockMs","0"},{"ApplyMs","46"},{"LagMs","83"}});
         s.LoadRows.Insert(0,new Item("독립 감시","정상","예약 작업을 1분마다 확인  ·  복구 요청 0회"));
         Show(s);table.SelectedIndex=0;
         var search=Find<TextBox>("Search");

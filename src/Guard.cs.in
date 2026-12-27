@@ -60,13 +60,15 @@ sealed partial class Guard {
     static long Now() { return DateTime.UtcNow.Ticks; }
 
     static readonly TrustedLan Lan = TrustedLan.Load("@@NETWORK@@");
+    static readonly char[] InvalidAddressChars={'%', '/', '[', ']', ',', ' ', '\t','\r','\n'};
     // Parse a single address only. Never send raw text from the event log to the firewall.
     static string Source(string value) {
         IPAddress ip;
-        if (String.IsNullOrWhiteSpace(value) || value.Length>64 || value.IndexOfAny(new char[]{'%', '/', '[', ']', ',', ' ', '\t','\r','\n'})>=0 || !IPAddress.TryParse(value,out ip)) return null;
-        if (ip.AddressFamily==AddressFamily.InterNetwork && ip.ToString()!=value) return null;
+        if (String.IsNullOrWhiteSpace(value) || value.Length>64 || value.IndexOfAny(InvalidAddressChars)>=0 || !IPAddress.TryParse(value,out ip)) return null;
+        bool v4=ip.AddressFamily==AddressFamily.InterNetwork;
         if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip) || Local.Contains(ip.ToString())) return null;
+        string normalized=ip.ToString();
+        if ((v4 && normalized!=value) || IPAddress.IsLoopback(ip) || Local.Contains(normalized)) return null;
         byte[] b = ip.GetAddressBytes();
         if (ip.AddressFamily==AddressFamily.InterNetwork) {
             if (b[0]==0 || b[0]==127 || b[0]>=224 ||
@@ -76,7 +78,7 @@ sealed partial class Guard {
             if (ip.Equals(IPAddress.IPv6Any) || ip.IsIPv6Multicast || ip.IsIPv6LinkLocal ||
                 ip.IsIPv6SiteLocal || (b[0]&254)==252 || ip.ScopeId!=0) return null;
         } else return null;
-        return ip.ToString();
+        return normalized;
     }
     void Failure(string value,long when) {
         string addr=Source(value);
@@ -399,13 +401,14 @@ sealed partial class Guard {
             Log("START\tRDP v1.4.0\t3/60s\t1h,24h,7d\tLAN exempt "+Lan.Cidr);
             int failures=0;
             long lastHealth=0;
+            var duration=new System.Diagnostics.Stopwatch();
             while(true){
                 try{
                     long before=Now();
                     if(started>before)started=before;
                     Subscribe(before);
                     full=false;
-                    var duration=System.Diagnostics.Stopwatch.StartNew();
+                    duration.Restart();
                     var batch=ReadRecent(before);
                     readMs=duration.ElapsedMilliseconds;
                     gateMs=applyMs=0;
@@ -426,14 +429,22 @@ sealed partial class Guard {
                     now=Now();
                     bool wasPressure=underPressure;
                     CommitSlice(batch,now);
+                    bool wasSlow=cpu.Slow;
+                    cpu.Sample();
                     if(failures!=0 || now-lastHealth>=15*Sec || lastHealth>now || wasPressure!=underPressure ||
-                       (full && now-lastHealth>=5*Sec)){
+                       wasSlow!=cpu.Slow || (full && now-lastHealth>=5*Sec)){
                         Heartbeat(now,full?"capacity":PortHealth());
                         lastHealth=now;
                     }
                     failures=0;
-                    Wake.WaitOne(watcher!=null && !WatcherFailed?4000:1000);
-                    Thread.Sleep(underPressure?1000:200);
+                    // No sleep while holding the state lock. The event still
+                    // interrupts idle polling even when CPU use is elevated.
+                    int wait=cpu.PollMs(watcher!=null && !WatcherFailed,nextExpiry-Now());
+                    duration.Restart();
+                    if(Wake.WaitOne(wait)){
+                        int merge=cpu.DelayMs(underPressure,(int)Math.Min(1000L,duration.ElapsedMilliseconds));
+                        Thread.Sleep(Math.Min(merge,cpu.PollMs(true,nextExpiry-Now())));
+                    }
                 } catch(Exception ex) {
                     if(++failures==1 || failures%10==0)Log("RETRY\t"+ex.GetType().Name+" "+ex.Message);
                     if(failures>=30)throw;

@@ -40,3 +40,5 @@
 !/tests/Load.ps1
 !/src/TrafficPanel.cs
 !/docs/load-demo.png
+!/src/CpuPacer.cs
+!/tests/CpuLoadTests.cs

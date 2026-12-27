@@ -78,7 +78,27 @@
         Require(g.Active(now+23*Sec).Length==0,"release survived reset");
         Step(g,new Slice(),now+90*Sec,true);
         Require(g.pending.Count==0,"pending expiry");
-        long start=now+100*Sec;
+        // Both third attempts are delivered late in the same batch. Only one
+        // belongs to its original 60-second window.
+        long first=now+100*Sec;
+        var pair=new Slice();
+        for(int n=3;n>=0;n--){
+            long when=first+(n/2)*Sec;
+            pair.Advance(g,g.lastSeen+n+1,when);
+            pair.Add(g,when,Addr(610+n%2),first+Sec);
+        }
+        Step(g,pair,first+Sec,false);
+        var final=new Slice();
+        for(int n=1;n>=0;n--){
+            long when=first+Window+n;
+            final.Advance(g,g.lastSeen+n+1,when);
+            final.Add(g,when,Addr(610+n),first+Window+Sec);
+        }
+        Step(g,final,first+Window+Sec,false);
+        Require(g.Active(first+Window+Sec).Single()==Addr(610),"event-time window across paced reads");
+        Require(g.Release(Addr(610),g.ips[Addr(610)].Until,first+Window+Sec),"paced release");
+        g.Reconcile(first+Window+Sec,true);
+        long start=first+Window+65*Sec;
         for(int b=0;b<4;b++){
             int offset=b*BatchLimit;
             Step(g,Input(g,g.lastSeen+1,BatchLimit,start,i=>Addr(1000+offset+i)),start,false);
@@ -89,7 +109,7 @@
         Require(over.Clipped && over.Count==BatchLimit && g.missedWindows==1 && g.underPressure && g.rejected>=BatchLimit,"clipped batch and pressure");
         Step(g,new Slice(),start+65*Sec,true);
         Require(!g.underPressure && g.pending.Count==0,"pressure and pending recovery");
-        Console.WriteLine("PASS flow: cursor, split decision, log reset, exclusions, partial firewall failure, 8192 pending, bounded read, recovery.");
+        Console.WriteLine("PASS flow: cursor, split decision, 60s boundary during pacing, log reset, exclusions, partial firewall failure, 8192 pending, bounded read, recovery.");
     }
     static void Flood(Guard g,long t,int rounds){
         string pin="192.0.2.55";
@@ -107,12 +127,15 @@
         int firstHandles=0;
         long failures=g.scanned,refused=g.rejected;
         var latency=new List<double>();
+        g.cpu.Observe(0,true,0,0,0);
         using(var proc=System.Diagnostics.Process.GetCurrentProcess()){
             for(int b=1;b<=rounds;b++){
                 long now=t+(b+1)*Sec;
                 var lap=System.Diagnostics.Stopwatch.StartNew();
                 var batch=Input(g,g.lastSeen+1,2000,now,i=>i%19==0?Lan.Prefix+"44":Addr(40000+(i/3)%600));
                 Step(g,batch,now,false);
+                g.cpu.Observe(b*System.Diagnostics.Stopwatch.Frequency,true,5*b,60*b,40*b);
+                Require((b<10 || g.cpu.Slow) && g.cpu.DelayMs(g.underPressure,0)==1000,"95% CPU with pressure: no stacked backoff");
                 latency.Add(lap.Elapsed.TotalMilliseconds);
                 Require(g.ips[pin].Level==4 && g.underPressure && g.Active(now).Length==MaxActive,"active set and pin");
                 if(b==rounds/10 || b==rounds/2 || b==rounds){
@@ -140,12 +163,17 @@
     }
     static int Main(string[] args){
         try{
-            int rounds=args.Length==0?500:int.Parse(args[0]);
-            if(rounds<10 || rounds>1500 || !Path.GetFileName(Root.TrimEnd('\\')).StartsWith("load-") || Directory.Exists(Data) || Directory.Exists(View))
+            if(!Path.GetFileName(Root.TrimEnd('\\')).StartsWith("load-") || Directory.Exists(Data) || Directory.Exists(View))
                 throw new Exception("Use tests/Load.ps1 in a new isolated directory");
             Directory.CreateDirectory(Data);Directory.CreateDirectory(View);
             long t=Now();port=43989;
             var test=new Guard();
+            if(args.Length==1 && (args[0]=="fixed" || args[0]=="auto")){
+                ComparePacing(test,t,args[0]=="auto");return 0;
+            }
+            int rounds=args.Length==0?500:int.Parse(args[0]);
+            if(rounds<10 || rounds>1500)throw new ArgumentOutOfRangeException("rounds");
+            CpuTests();
             var c=new Counters{Tick=System.Diagnostics.Stopwatch.Frequency,Accepted=20,Datagrams=40,Rx=125000,Tx=250000};
             Require(c.Rates(new Counters()).Contains("RxMbps=1.00") && c.Rates(new Counters()).Contains("TcpRate=20.0") && new Counters().Rates(c).Contains("baseline"),"rate math and counter rollback");
             var trend=new NetworkTrend();

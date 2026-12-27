@@ -137,7 +137,13 @@ if ($i -eq 60) {throw 'Independent watchdog did not restart the correct monitor'
 if ((Get-Content "$root\View\health.txt") -notcontains 'Network=baseline') {
     if ((Get-Content "$root\View\health.txt") -notcontains 'Network=ok') {throw 'Missing Windows network statistics'}
 }
-Write-Output 'PASS: real watchdog recovery of the stopped monitor and counters.'
+for ($i=0;$i -lt 35;$i++) {
+    $status=Get-Content "$root\View\health.txt"
+    if (($status -match '^SystemCpu=([0-9]{1,2}|100)$') -and ($status -match '^CpuPacing=(normal|slow)$')) { break }
+    Start-Sleep -Seconds 1
+}
+if ($i -eq 35) {throw 'Missing CPU percentage or pacing state'}
+Write-Output 'PASS: real watchdog recovery, network counters and CPU pacing telemetry.'
 for ($i=0;$i -lt 20;$i++) {
     Start-Sleep -Milliseconds 500
     $healthy = Start-Process -FilePath "$root\RdpGuardPanel.exe" -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru

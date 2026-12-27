@@ -19,12 +19,13 @@ sealed partial class Guard {
     int batchActive=-1, pendingSlots, lastBatch, biggestBatch;
     long readMs, gateMs, applyMs, latestLag;
     bool underPressure;
+    CpuPacer cpu;
 
     // A new cursor is only committed after a successful transaction. A failed write
     // can then be replayed. The persisted decision timestamp handles actual bans.
     sealed class Slice {
-        internal readonly List<Tuple<long,string>> Items=new List<Tuple<long,string>>();
-        internal long Head,HeadTime;
+        internal readonly List<KeyValuePair<long,string>> Items=new List<KeyValuePair<long,string>>();
+        internal long Head,HeadTime,Oldest=long.MaxValue;
         internal int Count;
         internal bool Clipped,Reset;
         internal bool Advance(Guard g,long id,long stamp){
@@ -41,7 +42,8 @@ sealed partial class Guard {
         }
         internal void Add(Guard g,long when,string source,long now){
             if(when<g.started || when<now-Window || when>now+Sec || String.IsNullOrEmpty(source) || source.Length>64)return;
-            Items.Add(Tuple.Create(when,source));
+            Oldest=Math.Min(Oldest,when);
+            Items.Add(new KeyValuePair<long,string>(when,source));
         }
     }
 
@@ -70,13 +72,16 @@ sealed partial class Guard {
         batchActive=ips.Values.Count(h=>h.Last>0 && h.Until>now);
         pendingSlots=0;
         try{
+            // A delayed read must not discard the first strike when the third
+            // was logged inside the window. Failure checks each event's own time.
+            long from=Math.Max(now-Window,Math.Min(now,batch.Oldest))-Window;
             if(!batch.Reset)foreach(var pair in pending){
-                foreach(long t in pair.Value)if(t>=now-Window && t<=now)Failure(pair.Key,t);
+                foreach(long t in pair.Value)if(t>=from && t<=now)Failure(pair.Key,t);
             }
             // The reader walks backwards, while policy is evaluated in log order.
             for(int i=batch.Items.Count-1;i>=0;i--){
                 var item=batch.Items[i];
-                if(item.Item1>=now-Window && item.Item1<=now)Failure(item.Item2,item.Item1);
+                if(item.Key>=now-Window && item.Key<=now)Failure(item.Value,item.Key);
             }
             Reconcile(now,force);
             pending.Clear();
@@ -207,6 +212,6 @@ sealed partial class Guard {
         return "Pressure="+(underPressure?"on":"off")+"\r\nPending="+pending.Count+
             "\r\nBatch="+lastBatch+"\r\nLargestBatch="+biggestBatch+"\r\nTruncated="+missedWindows+
             "\r\nRejected="+rejected+"\r\nPruned="+pruned+"\r\nReadMs="+readMs+"\r\nLockMs="+gateMs+
-            "\r\nApplyMs="+applyMs+"\r\nLagMs="+latestLag+"\r\n"+rates;
+            "\r\nApplyMs="+applyMs+"\r\nLagMs="+latestLag+"\r\n"+cpu.Metrics()+rates;
     }
 }

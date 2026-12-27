@@ -43,6 +43,7 @@ function Invoke-GuardCompiler([string[]]$CompilerOptions) {
         $shared += (Join-Path $PSScriptRoot 'src\ThreatFeed.cs')
         if ($CompilerOptions -notcontains '/out:FeedTests.exe') {
             $shared += (Join-Path $PSScriptRoot 'src\Resilience.cs')
+            $shared += (Join-Path $PSScriptRoot 'src\CpuPacer.cs')
             $shared += (Join-Path $PSScriptRoot 'src\Watchdog.cs')
         }
     }
@@ -75,7 +76,7 @@ try {
         $load=$load.Replace('try { Rule(rules,protocol,addresses);','try { if(failNextTcp && protocol==6){failNextTcp=false;throw new IOException();} Rule(rules,protocol,addresses);')
         if($load -match 'Firewall\.Open\(|Firewall\.NewRule\(' -or !$load.Contains('MockRules.Instance')){throw 'Unisolated load test'}
         Save-Source 'LoadTests.cs' ($load+(Expand-GuardSource 'tests\LoadTests.cs.in'))
-        Invoke-GuardCompiler @('/define:LIST_TEST','/main:Guard','/target:exe','/out:LoadTests.exe','LoadTests.cs',(Join-Path $PSScriptRoot 'tests\FeedTests.cs'))
+        Invoke-GuardCompiler @('/define:LIST_TEST','/main:Guard','/target:exe','/out:LoadTests.exe','LoadTests.cs',(Join-Path $PSScriptRoot 'tests\FeedTests.cs'),(Join-Path $PSScriptRoot 'tests\CpuLoadTests.cs'))
     }
     Write-Output "Built in $Output"
 }finally{Pop-Location}

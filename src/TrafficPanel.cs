@@ -14,6 +14,11 @@ sealed partial class AppView {
     static void LoadData(Sample s,Dictionary<string,string> h){
         Func<string,string> v=k=>h.ContainsKey(k)?h[k]:"—";
         bool hot=v("Pressure")=="on";
+        int percent;
+        bool known=Int32.TryParse(v("SystemCpu"),out percent) && percent>=0 && percent<=100;
+        bool slow=known && v("CpuPacing")=="slow";
+        s.LoadRows.Add(new Item("시스템 CPU",known?percent+"%":"측정 대기",
+            !known?"기본 간격 유지":slow?"자동 조절 중  ·  알림을 최대 1초간 묶어 처리":"기본 간격  ·  80% 이상 두 번이면 자동 조절"));
         if(v("Network")=="ok"){
             s.Rx=v("RxMbps")+" Mbps";s.Tx=v("TxMbps")+" Mbps";
             s.Tcp=v("TcpRate")+" /초";s.Udp=v("UdpRate")+" /초";
@@ -22,7 +27,7 @@ sealed partial class AppView {
         string traffic=v("Traffic")=="high"?"급증 지속":v("Traffic")=="rising"?"증가 관찰":v("Traffic")=="ok"?"기준 범위":"기준 수집 중";
         if(v("Traffic")=="high")s.Alerts.Add("수신 트래픽이 연속으로 급증했습니다. 정상 다운로드 등 원인을 확인하세요.");
         s.LoadRows.Add(new Item("수신 추세",traffic,"TCP 연결 · UDP 수신량 · 수신 대역폭"));
-        s.LoadMode=hot?"보호 모드":"일반 모드";
+        s.LoadMode=hot?"보호 모드":slow?"CPU 자동 조절":"일반 모드";
         if(hot && s.Healthy)s.Alerts.Add("부하 보호 모드가 작동 중입니다. 부하 감시에서 처리 한도를 확인하세요.");
         s.LoadRows.Add(new Item("이벤트 처리",s.LoadMode,"최근 "+v("Batch")+"건  ·  최대 "+v("LargestBatch")+"건 / 회"));
         s.LoadRows.Add(new Item("활성 차단",v("ActiveBans")+" / 512","자동 및 영구 차단 합계"));
